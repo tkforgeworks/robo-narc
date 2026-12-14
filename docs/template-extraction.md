@@ -89,7 +89,8 @@ and are the smoke test of the template itself.
 | `.github/workflows/release-godot.yml` | Reusable release: version check, test gate, web and Windows exports (Android behind a switch) uploaded to a private R2 bucket, then a notes-only GitHub release that creates the tag. Planned to move to `tkforgeworks/.github` (TKFW-119) |
 | `.github/workflows/release.yml` | Thin caller: Godot version, ticket prefix, build name, and which secrets the build hook gets |
 | `scripts/release/bump-version.{ps1,sh}` | Set the version for an RC or a stable release, commit, and push |
-| `scripts/release/share-build.ps1` | Lists stored builds and makes expiring share links; change its default build name and bucket |
+| `scripts/release/share-build.{ps1,sh}` | List stored builds and make expiring share links with a read-only token from 1Password; change the build name and item at the top |
+| `docs/release-notes/` | Not core: hand-written notes that replace the generated ones for one version |
 | `scripts/release/configure-build.sh` | Not core: TF3's hook that writes the leaderboard config into each build. Replace it, or drop `configure-build-script` |
 | `.gutconfig.json` | GUT dirs, prefix, exit codes |
 | `.gitattributes` | LF normalisation so Windows and CI agree |

@@ -187,9 +187,10 @@ Never tag by hand, and never edit the version fields yourself: the bump scripts 
    uploads to the private R2 bucket, then publishes a prerelease with notes only, which
    creates the tag. If any step fails there is no release and no tag: fix it and push, or
    re-run.
-3. Share a build: `scripts/release/share-build.ps1` lists what is stored, and
-   `scripts/release/share-build.ps1 0.1.0-rc.1 windows -Days 3` copies a link to the
-   clipboard. Links last 7 days at most. Its notes say which read-only token it needs.
+3. Share a build: `scripts/release/share-build.ps1` (or `.sh`) lists what is stored, and
+   `scripts/release/share-build.ps1 0.1.0-rc.1 windows 3` copies a three-day link to the
+   clipboard. Links last 7 days at most. It reads a read-only token from 1Password, so it
+   needs `op` and the AWS CLI.
 4. When an RC is good, run `scripts/release/bump-version.ps1 final`. It opens the PR into
    `main`, and merging that cuts the stable release.
 
@@ -197,6 +198,10 @@ Never tag by hand, and never edit the version fields yourself: the bump scripts 
 |---|---|---|
 | `rc/tf3/v0.1.0-rc.1/` | `web`, `windows`, `web-tuning`, `windows-tuning` zips | 30 days |
 | `stable/tf3/v0.1.0/` | `web`, `windows` zips | always |
+
+Release notes are generated from commit subjects. To write them by hand instead, commit
+`docs/release-notes/v<version>.md` before the version is released. 0.1.0 and its first RC
+do this, because their generated notes would list every commit since the project began.
 
 The tuning builds are debug exports with the F1 menu. To play a web zip, unzip it and
 serve the folder as above.

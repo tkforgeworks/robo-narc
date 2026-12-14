@@ -27,6 +27,8 @@
 #   - optional configure-build-script, run before each export with
 #     RELEASE_CHANNEL (rc | stable), BUILD_MODE (release | debug) and whatever
 #     the caller passes as BUILD_SECRET_1 and BUILD_SECRET_2
+#   - optional docs/release-notes/v<version>.md: hand-written notes that replace
+#     the generated ones for that version
 name: Godot Release
 
 on:
@@ -480,6 +482,8 @@ jobs:
     outputs:
       released: ${{ steps.publish.outputs.released }}
     steps:
+      - uses: actions/checkout@v7
+
       # No build is attached, on purpose. Publishing creates the tag.
       - name: Publish the release notes
         id: publish
@@ -492,5 +496,10 @@ jobs:
         run: |
           ARGS=(--title "$TAG" --target "$GITHUB_SHA" --notes-file -)
           [[ "$CHANNEL" == rc ]] && ARGS+=(--prerelease)
+          HAND_WRITTEN="docs/release-notes/$TAG.md"
+          if [[ -s "$HAND_WRITTEN" ]]; then
+            echo "Using the hand-written notes in $HAND_WRITTEN"
+            NOTES=$(cat "$HAND_WRITTEN")
+          fi
           printf '%s\n' "$NOTES" | gh release create "$TAG" "${ARGS[@]}"
           echo "released=true" >> "$GITHUB_OUTPUT"
