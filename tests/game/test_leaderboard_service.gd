@@ -26,18 +26,18 @@ func _clear_files() -> void:
 	BoardCache.new(CACHE).clear()
 
 
-func _config(enabled: bool = true, submit_from_editor: bool = true) -> LeaderboardConfig:
+func _config(enabled: bool = true, allow_submit: bool = true) -> LeaderboardConfig:
 	var config := LeaderboardConfig.new()
 	config.base_url = "https://example.supabase.co"
 	config.anon_key = "sb_publishable_test"
 	config.enabled = enabled
-	config.submit_from_editor = submit_from_editor
+	config.allow_submit = allow_submit
 	return config
 
 
-func _make_service(enabled: bool = true, submit_from_editor: bool = true) -> LeaderboardService:
+func _make_service(enabled: bool = true, allow_submit: bool = true) -> LeaderboardService:
 	var client := LeaderboardClient.new()
-	client.config = _config(enabled, submit_from_editor)
+	client.config = _config(enabled, allow_submit)
 	client.client_tag = "test"
 	client.transport_factory = func() -> LeaderboardTransport:
 		var stub := StubTransport.new()
@@ -201,10 +201,7 @@ func test_batches_are_capped_and_the_rest_follow() -> void:
 	assert_eq(_submit().calls.size(), 2, "the leftover went out at once")
 
 
-func test_editor_runs_do_not_queue_unless_opted_in() -> void:
-	if not OS.has_feature("editor"):
-		pass_test("only meaningful under the editor binary")
-		return
+func test_read_only_builds_queue_nothing() -> void:
 	var read_only := _make_service(true, false)
 	assert_true(read_only.is_enabled())
 	assert_false(read_only.can_submit())

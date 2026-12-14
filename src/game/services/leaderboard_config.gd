@@ -15,9 +15,10 @@ const LOCAL_PATH := "res://data/game/leaderboard_config.local.tres"
 ## on current projects, or the legacy anon JWT. Never the secret key.
 @export var anon_key: String = ""
 @export var enabled: bool = false
-## Editor runs fetch the board but do not submit unless this is on, so tuning
-## sessions leave no rows behind. Exports always submit.
-@export var submit_from_editor: bool = false
+## Off by default, so editor runs, local exports, and test builds show the board
+## but never write to it. Only the release workflow turns it on, and only for a
+## stable release build (scripts/release/configure-build.sh).
+@export var allow_submit: bool = false
 
 
 func is_usable() -> bool:
@@ -25,7 +26,7 @@ func is_usable() -> bool:
 
 
 func allows_submit() -> bool:
-	return is_usable() and (submit_from_editor or not OS.has_feature("editor"))
+	return is_usable() and allow_submit
 
 
 ## Local override first, then the committed default, then an empty config.

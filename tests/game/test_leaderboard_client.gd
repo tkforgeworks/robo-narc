@@ -13,7 +13,7 @@ func _config(enabled: bool = true) -> LeaderboardConfig:
 	config.base_url = URL
 	config.anon_key = KEY
 	config.enabled = enabled
-	config.submit_from_editor = true  # tests run under the editor binary
+	config.allow_submit = true
 	return config
 
 
@@ -99,11 +99,8 @@ func test_disabled_config_fails_immediately_without_requests() -> void:
 	assert_eq(_submit_stub().calls.size(), 0)
 
 
-func test_editor_runs_fetch_but_do_not_submit_unless_opted_in() -> void:
-	if not OS.has_feature("editor"):
-		pass_test("only meaningful under the editor binary")
-		return
-	_client.config.submit_from_editor = false
+func test_builds_without_submit_permission_only_read() -> void:
+	_client.config.allow_submit = false
 	assert_true(_client.is_enabled())
 	assert_false(_client.submit_enabled())
 	_client.submit_batch([_result(10)])
@@ -111,7 +108,6 @@ func test_editor_runs_fetch_but_do_not_submit_unless_opted_in() -> void:
 	assert_eq(_submit_stub().calls.size(), 0, "nothing sent")
 	_client.fetch_top()
 	assert_eq(_fetch_stub().calls.size(), 1, "reads still work")
-	assert_eq(LeaderboardRequests.platform_tag(), "editor")
 
 
 func test_second_fetch_while_pending_is_ignored() -> void:
@@ -200,6 +196,26 @@ func test_entry_display_name_rules() -> void:
 	assert_eq(LeaderboardEntry.display_name(""), "???")
 	assert_eq(LeaderboardEntry.display_name("A<b>"), "???")
 	assert_eq(LeaderboardEntry.display_name("abcdefghijklmnopq"), "abcdefghijklmnop")
+
+
+func test_editor_runs_are_tagged_editor() -> void:
+	if not OS.has_feature("editor"):
+		pass_test("only meaningful under the editor binary")
+		return
+	assert_eq(LeaderboardRequests.platform_tag(), "editor")
+
+
+func test_submitting_is_off_until_a_build_allows_it() -> void:
+	var config := LeaderboardConfig.new()
+	config.enabled = true
+	config.base_url = URL
+	config.anon_key = KEY
+	assert_true(config.is_usable())
+	assert_false(config.allows_submit(), "an export with only the board configured is read-only")
+	config.allow_submit = true
+	assert_true(config.allows_submit())
+	config.enabled = false
+	assert_false(config.allows_submit(), "a disabled board never takes scores")
 
 
 func test_config_precedence_and_usability() -> void:

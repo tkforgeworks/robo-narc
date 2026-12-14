@@ -18,10 +18,12 @@ Validation guide for the feature. Implementation details are in
      `data/game/leaderboard_config.local.tres` (gitignored), fill in `base_url`
      (Project URL) and `anon_key` (the **publishable** key, `sb_publishable_...`;
      not the secret key), and set `enabled = true`. The local file wins over the committed one.
-     Editor runs fetch the board but never submit unless `submit_from_editor = true`,
-     and any rows they do write carry `client = 'editor'` for easy cleanup.
+     Editor runs and local exports show the board but never submit unless you also set
+     `allow_submit = true`. Rows written from the editor carry `client = 'editor'` for
+     easy cleanup.
   3. The repository secrets `SUPABASE_URL` and `SUPABASE_ANON_KEY` hold the same two
-     values for released builds. CI does not use them.
+     values for the release workflow. CI does not use them. Only stable release builds
+     submit scores; RCs and tuning builds are read-only.
 
 ## Setup
 
@@ -171,7 +173,39 @@ exports and stays under the size limit. The export is discarded: builds are conf
 and run artifacts on a public repo are not. The check reports as `ci / ci`, and a red
 check blocks the merge into `main`.
 
-CI does not export Windows or Android. Export those locally.
+CI does not export Windows or Android. The release workflow builds Windows; export
+Android locally.
+
+## Releasing
+
+Never tag by hand, and never edit the version fields yourself: the bump scripts keep
+`project.godot` and the Windows and Android versions in `export_presets.cfg` in step.
+
+1. On an up-to-date `v0.1.0/main`, run `scripts/release/bump-version.ps1 rc` (or the
+   `.sh`). It commits `Release candidate 0.1.0-rc.N` and pushes.
+2. `.github/workflows/release.yml` sees a version with no tag, runs the tests, builds,
+   uploads to the private R2 bucket, then publishes a prerelease with notes only, which
+   creates the tag. If any step fails there is no release and no tag: fix it and push, or
+   re-run.
+3. Share a build: `scripts/release/share-build.ps1` lists what is stored, and
+   `scripts/release/share-build.ps1 0.1.0-rc.1 windows -Days 3` copies a link to the
+   clipboard. Links last 7 days at most. Its notes say which read-only token it needs.
+4. When an RC is good, run `scripts/release/bump-version.ps1 final`. It opens the PR into
+   `main`, and merging that cuts the stable release.
+
+| In the bucket | Holds | Kept |
+|---|---|---|
+| `rc/tf3/v0.1.0-rc.1/` | `web`, `windows`, `web-tuning`, `windows-tuning` zips | 30 days |
+| `stable/tf3/v0.1.0/` | `web`, `windows` zips | always |
+
+The tuning builds are debug exports with the F1 menu. To play a web zip, unzip it and
+serve the folder as above.
+
+The workflow needs the secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`,
+`SUPABASE_URL`, and `SUPABASE_ANON_KEY`, and the variable `R2_BUCKET`. Android is off until
+`build-android: true` is set in `release.yml`. To test pipeline changes without releasing,
+call it from a scratch branch with `dry-run: true`: it builds and uploads under
+`rc/tf3/dry-run-<run id>/` and publishes nothing.
 
 ## Android export
 

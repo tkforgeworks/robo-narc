@@ -543,7 +543,9 @@ the game proceeds normally with a local-only note.
 - **FR-040**: On shift end the game MUST submit score, stat breakdown, and player
   identity to a single shared global leaderboard and MUST fetch the current top scores
   for the title and results screens. Both screens MUST show a sync indicator: green
-  when in sync, yellow while a request is out, red while offline.
+  when in sync, yellow while a request is out, red while offline. Only stable release
+  builds submit: release candidates, tuning builds, editor runs, and local exports
+  MUST show the board read-only, queue nothing, and say the score was not posted.
 - **FR-040a**: The title and results screens MUST show the top 20 entries (rank, name,
   score). The results screen MUST also show the player's own rank for the shift just
   played, even when that rank is outside the top 20, and MUST highlight the player's

@@ -11,9 +11,11 @@ takes precedence. A missing or disabled config makes every call emit `failed`
 immediately with reason `DISABLED`, so the game runs with no service configured.
 The anon key is Supabase's public client key; keeping it out of git is hygiene,
 not a security boundary (the private table and the two RPCs are).
-`LeaderboardConfig.submit_from_editor` (default false) keeps editor runs read-only:
-they fetch the board but skip submits with reason `DISABLED` and queue nothing.
-Exports always submit.
+`LeaderboardConfig.allow_submit` (default false) decides who may write. Without it a
+build fetches the board but skips submits with reason `DISABLED` and queues nothing.
+The release workflow turns it on for stable release builds only
+(`scripts/release/configure-build.sh`), so editor runs, local exports, RCs, and tuning
+builds are read-only.
 
 ## Identity model
 

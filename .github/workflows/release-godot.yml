@@ -1,0 +1,496 @@
+# [core] Reusable Godot release: notes on GitHub, builds in a private Cloudflare
+# R2 bucket. Modeled on the org's release-flutter.yml; it moves to
+# tkforgeworks/.github once proven here (TKFW-119).
+#
+# Model (docs/branching-and-release.md in tkforgeworks/.github): nobody tags by
+# hand. scripts/release/bump-version.{ps1,sh} commits a version, this workflow
+# sees that the version has no tag, and publishing the GitHub release creates
+# it. X.Y.Z-rc.N releases from vX.Y.Z/main, X.Y.Z from the default branch; any
+# other combination is skipped. A failed run leaves no tag, so it can be re-run.
+#
+# Builds are confidential and the repo is public, so run artifacts, logs, and
+# release assets are too. Builds go from the build job straight to R2, and no
+# step may print a credential or a share link.
+#
+# Where builds land (a bucket lifecycle rule deletes rc/ after 30 days):
+#   rc/<build-name>/v<version>/<build-name>-v<version>-<target>.zip
+#   stable/<build-name>/v<version>/...
+# Targets are web and windows, plus web-tuning and windows-tuning (debug
+# exports) for RCs. Share one with scripts/release/share-build.ps1.
+#
+# Contract in the caller:
+#   - presets named "Web", "Windows Desktop" and (if enabled) "Android"
+#   - application/config/version in project.godot: X.Y.Z or X.Y.Z-rc.N
+#   - Windows file_version and product_version X.Y.Z.BUILD, where BUILD is the
+#     Android version/code. Godot cannot stamp "-rc.N": it warns and falls back
+#     to 1.0.0.0. The bump scripts keep all of these in step.
+#   - optional configure-build-script, run before each export with
+#     RELEASE_CHANNEL (rc | stable), BUILD_MODE (release | debug) and whatever
+#     the caller passes as BUILD_SECRET_1 and BUILD_SECRET_2
+name: Godot Release
+
+on:
+  workflow_call:
+    inputs:
+      godot-version:
+        description: 'Godot release to test and export with, e.g. 4.6.2 (pin it)'
+        required: true
+        type: string
+      build-name:
+        description: 'Short lower-case game name used in the R2 path and file names'
+        required: true
+        type: string
+      r2-bucket:
+        description: 'Private R2 bucket that receives the builds'
+        required: true
+        type: string
+      ticket-prefix:
+        description: 'Jira project key for ticket links in the release notes'
+        required: false
+        type: string
+        default: ''
+      default-branch:
+        description: 'Branch that stable releases are cut from'
+        required: false
+        type: string
+        default: 'main'
+      configure-build-script:
+        description: 'Optional bash script in the caller that prepares the project before each export'
+        required: false
+        type: string
+        default: ''
+      web-bundle-limit-mb:
+        description: 'Fail when the zipped release web build is larger than this (itch.io allows 1024)'
+        required: false
+        type: number
+        default: 1024
+      build-android:
+        description: >-
+          Also build an APK. Off by default. Needs the ANDROID_KEYSTORE_*
+          secrets for a stable release; without them an RC is signed with a
+          throwaway key, for playtests only.
+        required: false
+        type: boolean
+        default: false
+      dry-run:
+        description: >-
+          Test the pipeline: build and upload whatever the version is, as an
+          RC, under rc/<build-name>/dry-run-<run id>/, and publish nothing.
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      R2_ACCESS_KEY_ID:
+        description: 'Object Read & Write token limited to the bucket'
+        required: true
+      R2_SECRET_ACCESS_KEY:
+        required: true
+      R2_ENDPOINT:
+        description: 'https://<account>.r2.cloudflarestorage.com, with no bucket name'
+        required: true
+      BUILD_SECRET_1:
+        description: 'Passed to configure-build-script'
+        required: false
+      BUILD_SECRET_2:
+        description: 'Passed to configure-build-script'
+        required: false
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+    # For follow-on jobs in the caller, e.g. publishing to a store:
+    # `if: needs.release.outputs.released == 'true'`.
+    outputs:
+      released:
+        description: "'true' when this run published a GitHub release"
+        value: ${{ jobs.publish.outputs.released }}
+      version:
+        description: 'The version without the v prefix (empty when nothing was built)'
+        value: ${{ jobs.check-release.outputs.version }}
+      channel:
+        description: 'rc or stable'
+        value: ${{ jobs.check-release.outputs.channel }}
+      r2-path:
+        description: 'Folder in the bucket that holds this version'
+        value: ${{ jobs.check-release.outputs.r2-path }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Naming bash turns on pipefail, so a failure inside a pipe fails the step.
+    shell: bash
+
+env:
+  # R2 speaks S3 but not every newer AWS checksum default.
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  AWS_DEFAULT_REGION: auto
+
+jobs:
+  check-release:
+    runs-on: ubuntu-latest
+    outputs:
+      should-release: ${{ steps.check.outputs.should-release }}
+      version: ${{ steps.check.outputs.version }}
+      numeric-version: ${{ steps.check.outputs.numeric-version }}
+      channel: ${{ steps.check.outputs.channel }}
+      r2-path: ${{ steps.check.outputs.r2-path }}
+      targets: ${{ steps.check.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether this push is a release
+        id: check
+        env:
+          BRANCH: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ inputs.default-branch }}
+          BUILD_NAME: ${{ inputs.build-name }}
+          BUILD_ANDROID: ${{ inputs.build-android }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          skip() { echo "$1: nothing to release"; echo "should-release=false" >> "$GITHUB_OUTPUT"; exit 0; }
+
+          VERSION=$(sed -n 's/^config\/version="\(.*\)"$/\1/p' project.godot)
+          if [[ ! "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::config/version '$VERSION' in project.godot is not X.Y.Z or X.Y.Z-rc.N"
+            exit 1
+          fi
+          BASE="${BASH_REMATCH[1]}"
+          CHANNEL=stable
+          [[ -n "${BASH_REMATCH[2]}" ]] && CHANNEL=rc
+          R2_PATH="$CHANNEL/$BUILD_NAME/v$VERSION"
+          echo "v$VERSION ($CHANNEL) on $BRANCH"
+
+          if [[ "$DRY_RUN" == true ]]; then
+            echo "::notice::Dry run: builds are uploaded and nothing is published"
+            CHANNEL=rc
+            R2_PATH="rc/$BUILD_NAME/dry-run-$GITHUB_RUN_ID"
+          elif git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null; then
+            skip "v$VERSION is already tagged"
+          elif [[ "$BRANCH" == "$DEFAULT_BRANCH" && "$CHANNEL" == rc ]]; then
+            # bump-version final belongs on the release branch before it merges.
+            skip "An RC version never releases from $DEFAULT_BRANCH"
+          elif [[ "$BRANCH" != "$DEFAULT_BRANCH" && "$CHANNEL" == stable ]]; then
+            skip "A stable version releases when it merges to $DEFAULT_BRANCH"
+          fi
+
+          BUILD=$(sed -n 's/^version\/code=\([0-9]*\)$/\1/p' export_presets.cfg)
+          NUMERIC="$BASE.$BUILD"
+          for field in file_version product_version; do
+            VALUE=$(sed -n "s/^application\/$field=\"\(.*\)\"$/\1/p" export_presets.cfg)
+            if [[ "$VALUE" != "$NUMERIC" ]]; then
+              echo "::error::Windows $field is '$VALUE', expected '$NUMERIC'. Set versions with scripts/release/bump-version"
+              exit 1
+            fi
+          done
+
+          TARGETS='[{"name":"web","preset":"Web","mode":"release"},
+                    {"name":"windows","preset":"Windows Desktop","mode":"release"}]'
+          if [[ "$CHANNEL" == rc ]]; then
+            TARGETS=$(jq -c '. + map(.name += "-tuning" | .mode = "debug")' <<< "$TARGETS")
+          fi
+          if [[ "$BUILD_ANDROID" == true ]]; then
+            TARGETS=$(jq -c '. + [{"name":"android","preset":"Android","mode":"release"}]' <<< "$TARGETS")
+          fi
+          TARGETS=$(jq -c . <<< "$TARGETS")
+
+          {
+            echo "should-release=true"
+            echo "version=$VERSION"
+            echo "numeric-version=$NUMERIC"
+            echo "channel=$CHANNEL"
+            echo "r2-path=$R2_PATH"
+            echo "targets=$TARGETS"
+          } >> "$GITHUB_OUTPUT"
+
+  # Cheap and first, so a bad credential stops the run before any build exists.
+  # Uses object calls only: the token cannot see the bucket's settings, so this
+  # cannot tell whether a custom domain or the r2.dev URL has made the bucket
+  # public. Check both are off in the Cloudflare dashboard.
+  storage-check:
+    if: needs.check-release.outputs.should-release == 'true'
+    needs: check-release
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ inputs.r2-bucket }}
+      KEY: ${{ needs.check-release.outputs.r2-path }}/access-check-${{ github.run_id }}.txt
+    steps:
+      - name: Check the R2 settings look right
+        run: |
+          ok=true
+          check() { if [[ "$2" =~ $3 ]]; then echo "$1: ok"; else echo "::error::$1 $4"; ok=false; fi; }
+          check R2_ACCESS_KEY_ID "$AWS_ACCESS_KEY_ID" '^[0-9a-f]{32}$' 'is not a 32-character R2 access key ID'
+          check R2_SECRET_ACCESS_KEY "$AWS_SECRET_ACCESS_KEY" '^[0-9a-f]{64}$' 'is not a 64-character R2 secret access key'
+          check R2_ENDPOINT "$R2_ENDPOINT" '^https://[0-9a-f]{32}(\.[a-z]+)?\.r2\.cloudflarestorage\.com$' 'must be https://<account>.r2.cloudflarestorage.com with nothing after .com'
+          check R2_BUCKET "$R2_BUCKET" '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$' 'is not a bucket name'
+          $ok
+
+      - name: Write to the bucket, and confirm the endpoint refuses an unsigned read
+        run: |
+          echo "access check" > check.txt
+          aws s3 cp check.txt "s3://$R2_BUCKET/$KEY" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          STATUS=$(curl -s -o /dev/null -w '%{http_code}' "$R2_ENDPOINT/$R2_BUCKET/$KEY")
+          aws s3 rm "s3://$R2_BUCKET/$KEY" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          echo "Upload and delete worked. Unauthenticated read: HTTP $STATUS"
+          if [[ ! "$STATUS" =~ ^40[0-9]$ ]]; then
+            echo "::error::An unauthenticated read was not refused (HTTP $STATUS)"
+            exit 1
+          fi
+
+  # The same check PRs run.
+  gate:
+    if: needs.check-release.outputs.should-release == 'true'
+    needs: check-release
+    uses: ./.github/workflows/ci-godot.yml
+    with:
+      godot-version: ${{ inputs.godot-version }}
+      web-export-check: false  # the build job exports and measures it
+
+  release-notes:
+    if: needs.check-release.outputs.should-release == 'true'
+    needs: check-release
+    uses: tkforgeworks/.github/.github/workflows/release-notes.yml@main
+    with:
+      ticket-prefix: ${{ inputs.ticket-prefix }}
+      release-version: v${{ needs.check-release.outputs.version }}
+
+  build:
+    needs: [check-release, storage-check, gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.check-release.outputs.targets) }}
+    name: build (${{ matrix.target.name }})
+    env:
+      GODOT_VERSION: ${{ inputs.godot-version }}
+      GODOT_RELEASE_URL: https://github.com/godotengine/godot/releases/download/${{ inputs.godot-version }}-stable
+      TARGET: ${{ matrix.target.name }}
+      PRESET: ${{ matrix.target.preset }}
+      MODE: ${{ matrix.target.mode }}
+      VERSION: ${{ needs.check-release.outputs.version }}
+      CHANNEL: ${{ needs.check-release.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Godot ${{ inputs.godot-version }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/godot.zip" "$GODOT_RELEASE_URL/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          sudo install -m 755 "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
+
+      # Each platform caches only its own templates: the full set is over 1 GB.
+      # The web key and contents match ci-godot.yml's, so the two share a cache.
+      - name: Pick the export templates
+        id: pick
+        run: |
+          case "$PRESET" in
+            Web) echo "platform=web" ;;
+            Windows*) echo "platform=windows" ;;
+            Android) echo "platform=android" ;;
+          esac >> "$GITHUB_OUTPUT"
+
+      - name: Cache export templates
+        id: templates
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/share/godot/export_templates/${{ inputs.godot-version }}.stable
+          key: godot-${{ steps.pick.outputs.platform }}-templates-${{ inputs.godot-version }}
+
+      - name: Install export templates
+        if: steps.templates.outputs.cache-hit != 'true'
+        env:
+          PLATFORM: ${{ steps.pick.outputs.platform }}
+        run: |
+          case "$PLATFORM" in
+            windows) FILES='templates/windows_*_x86_64*' ;;
+            *) FILES="templates/${PLATFORM}_*" ;;
+          esac
+          curl -fsSL -o "$RUNNER_TEMP/templates.tpz" "$GODOT_RELEASE_URL/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          DEST="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$DEST"
+          unzip -q -j "$RUNNER_TEMP/templates.tpz" "$FILES" 'templates/version.txt' -d "$DEST"
+          rm "$RUNNER_TEMP/templates.tpz"
+
+      # --- Android only ---------------------------------------------------------
+      - name: Set up Java 17
+        if: matrix.target.preset == 'Android'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Prepare the Android SDK and signing key
+        if: matrix.target.preset == 'Android'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" "platform-tools" "build-tools;35.0.0" "platforms;android-35" > /dev/null
+
+          KEYSTORE="$RUNNER_TEMP/release.keystore"
+          if [[ -n "$KEYSTORE_BASE64" && -n "$KEYSTORE_PASSWORD" && -n "$KEY_ALIAS" ]]; then
+            base64 -d <<< "$KEYSTORE_BASE64" > "$KEYSTORE"
+          elif [[ "$CHANNEL" == stable ]]; then
+            echo "::error::A stable Android build needs ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS"
+            exit 1
+          else
+            echo "::warning::No Android signing secrets: this APK uses a throwaway key (playtest only)"
+            KEY_ALIAS=throwaway
+            KEYSTORE_PASSWORD=throwaway
+            keytool -genkeypair -keystore "$KEYSTORE" -alias "$KEY_ALIAS" \
+              -storepass "$KEYSTORE_PASSWORD" -keypass "$KEYSTORE_PASSWORD" \
+              -dname "CN=CI throwaway" -keyalg RSA -keysize 2048 -validity 365
+          fi
+          {
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$KEYSTORE"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=$KEY_ALIAS"
+            echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=$KEYSTORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+          # Godot reads the SDK paths from the editor settings only.
+          mkdir -p "$HOME/.config/godot"
+          {
+            echo '[gd_resource type="EditorSettings" format=3]'
+            echo
+            echo '[resource]'
+            echo "export/android/java_sdk_path = \"$JAVA_HOME\""
+            echo "export/android/android_sdk_path = \"$SDK\""
+          } > "$HOME/.config/godot/editor_settings-${GODOT_VERSION%.*}.tres"
+
+      # --- All targets ----------------------------------------------------------
+      - name: Configure the build
+        if: inputs.configure-build-script != ''
+        env:
+          SCRIPT: ${{ inputs.configure-build-script }}
+          RELEASE_CHANNEL: ${{ needs.check-release.outputs.channel }}
+          BUILD_MODE: ${{ matrix.target.mode }}
+          BUILD_SECRET_1: ${{ secrets.BUILD_SECRET_1 }}
+          BUILD_SECRET_2: ${{ secrets.BUILD_SECRET_2 }}
+        run: bash "$SCRIPT"
+
+      - name: Import project
+        run: godot --headless --path . --import
+
+      - name: Export
+        id: export
+        run: |
+          # The file name comes from the preset's own export path.
+          FILE=$(python3 - "$PRESET" <<'PY'
+          import re, sys
+          text = open("export_presets.cfg", encoding="utf-8").read()
+          for block in re.split(r"(?m)^\[preset\.\d+\]$", text)[1:]:
+              if re.search(r'(?m)^name="(.*)"$', block).group(1) == sys.argv[1]:
+                  print(re.search(r'(?m)^export_path="(.*)"$', block).group(1).rsplit("/", 1)[-1])
+                  break
+          else:
+              sys.exit(f"no preset named {sys.argv[1]}")
+          PY
+          )
+          OUT="$RUNNER_TEMP/out"
+          mkdir -p "$OUT"
+          godot --headless --path . "--export-$MODE" "$PRESET" "$OUT/$FILE"
+          # Godot can exit 0 after a failed export, so check for the files.
+          EXPECTED=("$FILE")
+          [[ "$PRESET" == Web ]] && EXPECTED=(index.html index.js index.wasm index.pck)
+          for f in "${EXPECTED[@]}"; do
+            test -s "$OUT/$f" || { echo "::error::The $TARGET export is missing $f"; exit 1; }
+          done
+          echo "file=$OUT/$FILE" >> "$GITHUB_OUTPUT"
+          echo "dir=$OUT" >> "$GITHUB_OUTPUT"
+
+      - name: Check the version stamped in the exe
+        if: matrix.target.preset == 'Windows Desktop'
+        env:
+          EXE: ${{ steps.export.outputs.file }}
+          EXPECTED: ${{ needs.check-release.outputs.numeric-version }}
+        run: |
+          python3 - "$EXE" "$EXPECTED" <<'PY'
+          import struct, sys
+          data = open(sys.argv[1], "rb").read()
+          # VS_FIXEDFILEINFO: signature, struct version, file version, product version
+          at = data.find(struct.pack("<II", 0xFEEF04BD, 0x00010000))
+          if at < 0:
+              sys.exit("::error::The exe has no version resource, so Godot did not stamp it")
+          ms, ls, pms, pls = struct.unpack_from("<4I", data, at + 8)
+          show = lambda hi, lo: f"{hi >> 16}.{hi & 0xFFFF}.{lo >> 16}.{lo & 0xFFFF}"
+          found = show(ms, ls), show(pms, pls)
+          print(f"file version {found[0]}, product version {found[1]}, expected {sys.argv[2]}")
+          if found != (sys.argv[2], sys.argv[2]):
+              sys.exit("::error::The exe has the wrong version")
+          PY
+
+      # index.html sits at the top of the web zip, which is what itch.io needs.
+      - name: Zip and measure
+        id: zip
+        env:
+          OUT: ${{ steps.export.outputs.dir }}
+          BUILD_NAME: ${{ inputs.build-name }}
+          LIMIT_MB: ${{ inputs.web-bundle-limit-mb }}
+        run: |
+          ZIP="$RUNNER_TEMP/$BUILD_NAME-v$VERSION-$TARGET.zip"
+          (cd "$OUT" && zip -qr "$ZIP" .)
+          ZIP_MB=$(du -sm "$ZIP" | cut -f1)
+          echo "$(basename "$ZIP"): ${ZIP_MB} MB" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$TARGET" == web && "$ZIP_MB" -gt "$LIMIT_MB" ]]; then
+            echo "::error::The zipped web build (${ZIP_MB} MB) exceeds ${LIMIT_MB} MB"
+            exit 1
+          fi
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ inputs.r2-bucket }}
+          R2_PATH: ${{ needs.check-release.outputs.r2-path }}
+          ZIP: ${{ steps.zip.outputs.zip }}
+        run: |
+          KEY="$R2_PATH/$(basename "$ZIP")"
+          aws s3 cp "$ZIP" "s3://$R2_BUCKET/$KEY" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          STORED=$(aws s3api head-object --bucket "$R2_BUCKET" --key "$KEY" --endpoint-url "$R2_ENDPOINT" --query ContentLength --output text)
+          if [[ "$STORED" != "$(stat -c %s "$ZIP")" ]]; then
+            echo "::error::R2 holds $STORED bytes of $KEY, which is not the size of the build"
+            exit 1
+          fi
+          echo "Stored $KEY ($STORED bytes)"
+
+  # Needs every build, so a failed upload leaves no release and no tag.
+  publish:
+    if: ${{ !inputs.dry-run }}
+    needs: [check-release, release-notes, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      released: ${{ steps.publish.outputs.released }}
+    steps:
+      # No build is attached, on purpose. Publishing creates the tag.
+      - name: Publish the release notes
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.check-release.outputs.version }}
+          CHANNEL: ${{ needs.check-release.outputs.channel }}
+          NOTES: ${{ needs.release-notes.outputs.body }}
+        run: |
+          ARGS=(--title "$TAG" --target "$GITHUB_SHA" --notes-file -)
+          [[ "$CHANNEL" == rc ]] && ARGS+=(--prerelease)
+          printf '%s\n' "$NOTES" | gh release create "$TAG" "${ARGS[@]}"
+          echo "released=true" >> "$GITHUB_OUTPUT"

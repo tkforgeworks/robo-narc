@@ -83,7 +83,7 @@ func refresh_board() -> void:
 
 
 ## Queues the shift and tries to send at once. False when submits are off (no
-## config, or an editor run that has not opted in): nothing is queued then.
+## config, or a build that is not a stable release): nothing is queued then.
 func submit(result: ShiftResult) -> bool:
 	if not client.submit_enabled():
 		return false
