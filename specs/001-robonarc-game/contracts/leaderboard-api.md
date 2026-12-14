@@ -25,6 +25,14 @@ returning player's shifts collapse into one board entry, their best score, shown
 as `First L.` from the best shift. Each anonymous shift is its own entry, named
 `anonymous NN` by the server from a sequence in arrival order (`01`, `02`, ...).
 
+## Boards
+
+Each shift belongs to one numbered board, and boards are ranked separately: a player
+has one entry per board. `BoardStamp.NUMBER` in the game is the current board. A shift
+is stamped with it, and with the game version, when it ends. The server never decides
+the board, and defaults to **1** when a client sends none, so builds from before boards
+were numbered stay on board 1 whatever the current number is.
+
 ## Table `public.shifts`
 
 One row per submitted shift. Private: the anon role has no grants and RLS has no
@@ -44,16 +52,19 @@ policies; only the RPCs below (security definer) read or write it.
 | duration_sec | integer | `between 10 and 600` |
 | client | text | e.g. `web`, `windows`, `android`, `editor`; default `unknown` |
 | f1 | numeric(4,3), nullable | the shift's F1 score (`F1Score`), 0..1 |
+| game_version | text | default `unknown`; reduced to `[A-Za-z0-9.+_-]`, at most 32 characters |
+| board | integer | `>= 1`; default 1 |
 
 Indexes: `shifts_score_desc_idx (score desc, created_at asc)`, `shifts_email_idx (email)`.
 
-## Function `public.top_scores(p_limit integer default 20)`
+## Function `public.top_scores(p_limit integer default 20, p_board integer default 1)`
 
 `security definer`, `stable`, granted to `anon`. Returns
-`setof (rank integer, name text, score integer, f1 numeric)`: one entry per player (best
+`setof (rank integer, name text, score integer, f1 numeric)` for one board: one entry per player (best
 shift per email, every anonymous shift), ordered by `score desc, created_at asc`,
 limited to `least(p_limit, 100)`. `rank` is `rank()` over score, so ties share the
-better rank. `name` is the server-built display name.
+better rank. `name` is the server-built display name. Replace this function rather than
+overloading it: a second `top_scores` would make older clients' calls ambiguous.
 
 ## Function `public.submit_shifts(p_shifts jsonb)`
 
@@ -62,7 +73,7 @@ inserts them (`on conflict (submission_id) do nothing`, so a resend after a lost
 answer adds no row), and returns one receipt per input shift, in input order:
 `(submission_id uuid, rank integer, name text, best_score integer)`. `rank` and
 `best_score` describe the player's board entry, which for a returning player may
-be an earlier, better shift. Any row failing a CHECK fails the whole batch
+be an earlier, better shift on the same board. A batch may mix boards. Any row failing a CHECK fails the whole batch
 (HTTP 400): the client validates first and drops a rejected batch rather than
 retrying it forever.
 
@@ -88,7 +99,7 @@ service retries whole batches (below).
 
 ```text
 POST {base_url}/rest/v1/rpc/top_scores
-{"p_limit": 15}
+{"p_limit": 15, "p_board": 1}
 ```
 
 Response `200`: `[{"rank":1,"name":"Ava K.","score":2450,"f1":0.87},{"rank":2,"name":"anonymous 07","score":900,"f1":0.41}, ...]`
@@ -106,9 +117,11 @@ answer in `user://board_cache.json` and shows it while offline.
 POST {base_url}/rest/v1/rpc/submit_shifts
 {"p_shifts":[
   {"submission_id":"6f1c...","email":"ava@example.com","first_name":"Ava","last_initial":"K",
-   "score":2450,"correct":26,"wrong":2,"missed":3,"empty":5,"duration_sec":90,"f1":0.867,"client":"web"},
+   "score":2450,"correct":26,"wrong":2,"missed":3,"empty":5,"duration_sec":90,"f1":0.867,"client":"web",
+   "game_version":"0.1.0","board":1},
   {"submission_id":"a9e2...","email":null,"first_name":null,"last_initial":null,
-   "score":-15,"correct":0,"wrong":1,"missed":2,"empty":0,"duration_sec":90,"f1":0,"client":"web"}
+   "score":-15,"correct":0,"wrong":1,"missed":2,"empty":0,"duration_sec":90,"f1":0,"client":"web",
+   "game_version":"0.1.0","board":1}
 ]}
 ```
 

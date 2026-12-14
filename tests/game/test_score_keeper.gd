@@ -58,6 +58,8 @@ func test_finish_reports_counts_and_duration() -> void:
 	assert_eq(result.score, 90)
 	assert_eq(result.duration_sec, 90.0)
 	assert_gt(result.played_at, 0)
+	assert_eq(result.game_version, ProjectSettings.get_setting("application/config/version"))
+	assert_eq(result.board, BoardStamp.NUMBER)
 
 
 func test_points_follow_live_config() -> void:
@@ -72,9 +74,13 @@ func test_shift_result_round_trips_through_dict() -> void:
 	result.score = -5
 	result.identity = PlayerIdentity.named("ava@example.com", "Ava", "K")
 	result.submission_id = "abc"
+	result.game_version = "0.2.0"
+	result.board = 2
 	var copy := ShiftResult.from_dict(result.to_dict())
 	assert_eq(copy.score, -5)
 	assert_eq(copy.identity.email, "ava@example.com")
 	assert_eq(copy.identity.display_name(), "Ava K.")
 	assert_eq(copy.submission_id, "abc")
+	assert_eq(copy.game_version, "0.2.0")
+	assert_eq(copy.board, 2)
 	assert_true(ShiftResult.from_dict({}).identity.is_anonymous())

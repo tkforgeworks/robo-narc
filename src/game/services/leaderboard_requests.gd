@@ -37,6 +37,11 @@ static func headers_for(raw_key: String) -> PackedStringArray:
 	return headers
 
 
+## The `top_scores` argument: how many rows, and from which board.
+static func top_scores_payload(limit: int, board: int) -> Dictionary:
+	return {"p_limit": limit, "p_board": board}
+
+
 ## The `submit_shifts` argument: one object per shift. Anonymous shifts send
 ## null identity fields; the server assigns their number.
 static func payload_for(results: Array[ShiftResult], tag: String) -> Dictionary:
@@ -56,6 +61,8 @@ static func payload_for(results: Array[ShiftResult], tag: String) -> Dictionary:
 			"duration_sec": roundi(result.duration_sec),
 			"f1": snappedf(result.f1(), 0.001),
 			"client": tag,
+			"game_version": result.game_version,
+			"board": result.board,
 		})
 	return {"p_shifts": shifts}
 

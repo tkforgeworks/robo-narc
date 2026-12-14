@@ -35,7 +35,8 @@ func _config(enabled: bool = true, allow_submit: bool = true) -> LeaderboardConf
 	return config
 
 
-func _make_service(enabled: bool = true, allow_submit: bool = true) -> LeaderboardService:
+func _make_service(enabled: bool = true, allow_submit: bool = true,
+		board: int = BoardStamp.NUMBER) -> LeaderboardService:
 	var client := LeaderboardClient.new()
 	client.config = _config(enabled, allow_submit)
 	client.client_tag = "test"
@@ -47,6 +48,7 @@ func _make_service(enabled: bool = true, allow_submit: bool = true) -> Leaderboa
 	service.client = client
 	service.pending_path = PENDING
 	service.cache_path = CACHE
+	service.board = board
 	var config := TuningConfig.new()
 	config.sync_retry_sec = 5.0
 	config.top_count = 15
@@ -87,7 +89,8 @@ func test_starts_syncing_when_enabled_and_disabled_without_config() -> void:
 
 func test_refresh_caches_the_board_and_settles_synced() -> void:
 	_service.refresh_board()
-	assert_eq(_fetch().last()["body"], '{"p_limit":15}')
+	assert_eq(int(_fetch().last_json()["p_limit"]), 15)
+	assert_eq(int(_fetch().last_json()["p_board"]), BoardStamp.NUMBER)
 	_fetch().respond(200, '[{"rank":1,"name":"Ava K.","score":2450}]')
 	assert_signal_emitted(_service, "board_updated")
 	assert_eq(_service.cached_entries().size(), 1)
@@ -127,6 +130,22 @@ func test_submit_queues_sends_a_batch_and_clears_on_receipt() -> void:
 	assert_false(_service.is_pending(r.submission_id))
 	assert_eq(PendingStore.new(PENDING).size(), 0, "acknowledged shift left the disk")
 	assert_eq(_service.status, LeaderboardService.Status.SYNCED)
+
+
+func test_moving_to_a_new_board_hides_the_old_copy_but_keeps_queued_shifts() -> void:
+	_service.refresh_board()
+	_fetch().respond(200, '[{"rank":1,"name":"Ava K.","score":2450}]')
+	var r := _result(10)
+	r.game_version = "0.1.0"
+	_service.submit(r)
+	_submit().fail()
+	var updated := _make_service(true, true, BoardStamp.NUMBER + 1)
+	assert_eq(updated.cached_entries().size(), 0, "another board's rows are not shown")
+	updated.refresh_board()
+	assert_eq(int(_fetch().last_json()["p_board"]), BoardStamp.NUMBER + 1)
+	var shift: Dictionary = _submit().last_json()["p_shifts"][0]
+	assert_eq(shift["game_version"], "0.1.0", "keeps the version it was played on")
+	assert_eq(int(shift["board"]), r.board, "and its board")
 
 
 func test_failed_submit_keeps_the_shift_and_retries() -> void:

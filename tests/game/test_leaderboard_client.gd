@@ -50,13 +50,14 @@ func _result(score: int, named: bool = true) -> ShiftResult:
 
 
 func test_fetch_sends_contract_request_and_parses_entries() -> void:
-	_client.fetch_top(20)
+	_client.fetch_top(20, 2)
 	var call := _fetch_stub().last()
 	assert_eq(call["url"], "https://example.supabase.co/rest/v1/rpc/top_scores")
 	assert_true(call["headers"].has("apikey: %s" % KEY))
 	assert_true(call["headers"].has("Authorization: Bearer %s" % KEY))
 	assert_true(call["headers"].has("Content-Type: application/json"))
-	assert_eq(call["body"], '{"p_limit":20}')
+	assert_eq(int(_fetch_stub().last_json()["p_limit"]), 20)
+	assert_eq(int(_fetch_stub().last_json()["p_board"]), 2)
 	assert_eq(call["timeout"], _client.timeout_sec)
 	_fetch_stub().respond(200,
 			'[{"rank":1,"name":"Ava K.","score":2450,"f1":0.87},{"rank":2,"name":"anonymous 07","score":10,"f1":null},'
@@ -151,6 +152,21 @@ func test_submit_batch_sends_one_rpc_and_parses_receipts() -> void:
 	assert_eq(receipts[1].name, "anonymous 07")
 	assert_eq(receipts[1].rank, 900)
 	assert_false(_client.submit_pending())
+
+
+func test_shifts_are_sent_with_the_version_and_board_they_were_played_on() -> void:
+	var old := _result(10)
+	old.game_version = "0.1.0"
+	old.board = 1
+	var newer := _result(20)
+	newer.game_version = "0.2.0"
+	newer.board = 2
+	_client.submit_batch([old, newer])
+	var shifts: Array = _submit_stub().last_json()["p_shifts"]
+	assert_eq(shifts[0]["game_version"], "0.1.0")
+	assert_eq(int(shifts[0]["board"]), 1)
+	assert_eq(shifts[1]["game_version"], "0.2.0")
+	assert_eq(int(shifts[1]["board"]), 2)
 
 
 func test_submit_failures_report_a_reason() -> void:
