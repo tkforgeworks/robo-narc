@@ -86,6 +86,11 @@ and are the smoke test of the template itself.
 |------|---------|
 | `.github/workflows/ci-godot.yml` | Reusable job: headless GUT tests, an optional post-test command, then a release web export that is checked against a size limit and discarded. No uploads, no secrets. Planned to move to `tkforgeworks/.github` (TKFW-119) |
 | `.github/workflows/ci.yml` | Thin caller: org-standard triggers, the pinned Godot version, and the game's own post-test command (replace or drop it) |
+| `.github/workflows/release-godot.yml` | Reusable release: version check, test gate, web and Windows exports (Android behind a switch) uploaded to a private R2 bucket, then a notes-only GitHub release that creates the tag. Planned to move to `tkforgeworks/.github` (TKFW-119) |
+| `.github/workflows/release.yml` | Thin caller: Godot version, ticket prefix, build name, and which secrets the build hook gets |
+| `scripts/release/bump-version.{ps1,sh}` | Set the version for an RC or a stable release, commit, and push |
+| `scripts/release/share-build.ps1` | Lists stored builds and makes expiring share links; change its default build name and bucket |
+| `scripts/release/configure-build.sh` | Not core: TF3's hook that writes the leaderboard config into each build. Replace it, or drop `configure-build-script` |
 | `.gutconfig.json` | GUT dirs, prefix, exit codes |
 | `.gitattributes` | LF normalisation so Windows and CI agree |
 | `export_presets.cfg` | Web (no threads), Windows Desktop, Android (landscape) presets |
@@ -112,6 +117,9 @@ and are the smoke test of the template itself.
    The core suites must pass before any game code exists.
 7. Push: CI runs the tests and the web export check. Set `web-bundle-limit-mb` in
    `ci.yml` to the target store's limit, and remove the `post-test-command`.
+8. For releases, set the inputs and secrets in `release.yml`, add the R2 secrets and the
+   `R2_BUCKET` variable to the repo, and give the bucket a rule that deletes `rc/` after
+   30 days. Try it from a scratch branch with `dry-run: true` first.
 
 ## Things that look core but are not
 

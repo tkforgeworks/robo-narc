@@ -30,8 +30,14 @@ authoritative reference for the existing mechanics and tuning values. See
   outside `main` and every PR: headless GUT tests, the perfect-score estimate, and a web
   export that is measured and thrown away (constitution Principle V: both files are part
   of the org template)
+- **Releases**: `scripts/release/bump-version.{ps1,sh} rc|final` on the release branch;
+  never tag by hand or edit version fields directly. `release.yml` builds, stores, and
+  tags. Steps are in the Releasing section of `specs/001-robonarc-game/quickstart.md`
 - **Builds are confidential**: the source is public, the builds are not. Never upload a
-  build as an Actions artifact or attach one to a GitHub release
+  build as an Actions artifact or attach one to a GitHub release. They go to the private
+  R2 bucket only, and logs must never print a credential or share link
+- **Leaderboard writes**: only stable release builds submit scores
+  (`LeaderboardConfig.allow_submit`, set by `scripts/release/configure-build.sh`)
 - **Commit subjects are the changelog**: `ROB-N: Imperative summary`, and
   `ROB-N: Fix ...` for bug fixes. Release notes are generated from them
 - **Clean commit history**: only commit when something genuinely needs to be stored; no
