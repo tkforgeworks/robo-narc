@@ -18,12 +18,25 @@ authoritative reference for the existing mechanics and tuning values. See
 
 ## Repo Conventions
 
-- **CI**: `.github/workflows/ci.yml` runs the headless GUT tests and a web export
-  with a compressed-size report on every push to `main` and every PR (constitution
-  Principle V: this workflow is part of the org template). No branch protection rules
-- **Clean commit history**: greenfield repo — only commit when something genuinely
-  needs to be stored; no work-in-progress or churn commits. Spec-kit docs under
-  `.specify/` and `specs/` are the exception and get brief `docs:` commits
+- **Branching** (org standard, `tkforgeworks/.github/docs/branching-and-release.md`):
+  `main` is the released state. Work accumulates on the release branch, currently
+  `v0.1.0/main`; topic branches are named `v0.1.0/ROB-N-short-topic` and PR **into the
+  release branch**, never into `main`. The release branch reaches `main` through a
+  release PR
+- **Rulesets**: `main` is PR-only with the check `ci / ci` required, no force-push or
+  deletion, and no bypass, admins included. Release branches (`v*/main`) only block
+  force-push and deletion, because version bumps are pushed to them directly
+- **CI**: `.github/workflows/ci.yml` calls the reusable `ci-godot.yml` on every push
+  outside `main` and every PR: headless GUT tests, the perfect-score estimate, and a web
+  export that is measured and thrown away (constitution Principle V: both files are part
+  of the org template)
+- **Builds are confidential**: the source is public, the builds are not. Never upload a
+  build as an Actions artifact or attach one to a GitHub release
+- **Commit subjects are the changelog**: `ROB-N: Imperative summary`, and
+  `ROB-N: Fix ...` for bug fixes. Release notes are generated from them
+- **Clean commit history**: only commit when something genuinely needs to be stored; no
+  work-in-progress or churn commits. Spec-kit docs under `.specify/` and `specs/` are
+  the exception and get brief commits of their own
 - **Template layer docs**: `docs/template-extraction.md` lists every `[core]` file and
   how to lift the skeleton into the org starter template (constitution Principle V)
 - **Spec-first workflow**: built with [github/spec-kit](https://github.com/spec-kit).
@@ -39,7 +52,8 @@ authoritative reference for the existing mechanics and tuning values. See
   then serve `build/web` over localhost (wasm will not run from `file://`)
 - **Android export**: needs `rendering/textures/vram_compression/import_etc2_astc=true`
   in `project.godot` or the headless export silently fails. Keep it set; the editor
-  strips comments from that file on save, so the explanation lives in `ci.yml`
+  strips comments from that file on save, so the explanation lives in the Android section
+  of `specs/001-robonarc-game/quickstart.md`
 - **Layout**: `src/core/` + `scenes/core/` + `tests/core/` are the game-agnostic
   template layer; `src/game/`, `scenes/game/`, `data/game/` are TF3. Art lives
   under `assets/` per `specs/001-robonarc-game/contracts/asset-conventions.md`;

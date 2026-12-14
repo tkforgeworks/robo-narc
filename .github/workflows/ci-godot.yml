@@ -1,0 +1,120 @@
+# [core] Reusable Godot CI: headless GUT tests, then a release web export as a
+# check that the project still exports and stays under the store's size limit.
+# Modeled on the org's ci-flutter.yml; it moves to tkforgeworks/.github once
+# proven here (TKFW-119).
+#
+# Uploads nothing and uses no secrets, on purpose. Builds are confidential and
+# this repo is public, so its run artifacts and logs are too. Builds that are
+# kept belong to the release workflow.
+#
+# Contract in the caller:
+#   - GUT under addons/gut, configured by .gutconfig.json at the repo root
+#   - a "Web" preset in export_presets.cfg
+#
+# The job is named `ci`, so a caller job also named `ci` reports the check as
+# `ci / ci`, the name the branch ruleset requires.
+name: Godot CI
+
+on:
+  workflow_call:
+    inputs:
+      godot-version:
+        description: 'Godot release to test and export with, e.g. 4.6.2 (pin it)'
+        required: true
+        type: string
+      post-test-command:
+        description: 'Optional shell command run after the tests, e.g. a report for the step summary'
+        required: false
+        type: string
+        default: ''
+      web-export-check:
+        description: 'Export the Web preset in release mode and discard the result'
+        required: false
+        type: boolean
+        default: true
+      web-bundle-limit-mb:
+        description: 'Fail when the zipped web export is larger than this (itch.io allows 1024)'
+        required: false
+        type: number
+        default: 1024
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # Naming bash turns on pipefail, so a failure inside a pipe fails the step.
+    shell: bash
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GODOT_VERSION: ${{ inputs.godot-version }}
+      GODOT_RELEASE_URL: https://github.com/godotengine/godot/releases/download/${{ inputs.godot-version }}-stable
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Godot ${{ inputs.godot-version }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/godot.zip" "$GODOT_RELEASE_URL/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          sudo install -m 755 "$RUNNER_TEMP/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
+          godot --version
+
+      - name: Import project
+        run: godot --headless --path . --import
+
+      - name: Run GUT tests
+        run: godot --headless --path . -s addons/gut/gut_cmdln.gd -gexit
+
+      - name: Post-test command
+        if: inputs.post-test-command != ''
+        run: ${{ inputs.post-test-command }}
+
+      # Only the web templates are kept: the full set is over 1 GB.
+      - name: Cache web export templates
+        if: inputs.web-export-check
+        id: templates
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/share/godot/export_templates/${{ inputs.godot-version }}.stable
+          key: godot-web-templates-${{ inputs.godot-version }}
+
+      - name: Install web export templates
+        if: inputs.web-export-check && steps.templates.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/templates.tpz" "$GODOT_RELEASE_URL/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          DEST="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$DEST"
+          unzip -q -j "$RUNNER_TEMP/templates.tpz" 'templates/web_*' 'templates/version.txt' -d "$DEST"
+          rm "$RUNNER_TEMP/templates.tpz"
+
+      - name: Check the web export
+        if: inputs.web-export-check
+        env:
+          LIMIT_MB: ${{ inputs.web-bundle-limit-mb }}
+        run: |
+          OUT="$RUNNER_TEMP/web"
+          mkdir -p "$OUT"
+          godot --headless --path . --export-release "Web" "$OUT/index.html"
+          # Godot can exit 0 after a failed export, so check for the files.
+          for f in index.html index.js index.wasm index.pck; do
+            test -s "$OUT/$f" || { echo "::error::Web export is missing $f"; exit 1; }
+          done
+          (cd "$OUT" && zip -qr "$RUNNER_TEMP/web.zip" .)
+          RAW_MB=$(du -sm "$OUT" | cut -f1)
+          ZIP_MB=$(du -sm "$RUNNER_TEMP/web.zip" | cut -f1)
+          {
+            echo "### Web export"
+            echo "| Measure | Size |"
+            echo "|---|---|"
+            echo "| Raw | ${RAW_MB} MB |"
+            echo "| Zipped | ${ZIP_MB} MB |"
+            echo "| Limit (zipped) | ${LIMIT_MB} MB |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ZIP_MB" -gt "$LIMIT_MB" ]; then
+            echo "::error::Zipped web export (${ZIP_MB} MB) exceeds ${LIMIT_MB} MB"
+            exit 1
+          fi
