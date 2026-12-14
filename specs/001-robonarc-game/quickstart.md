@@ -14,6 +14,7 @@ Validation guide for the feature. Implementation details are in
   1. Run [contracts/supabase.sql](contracts/supabase.sql) in the project's SQL editor
      (idempotent; creates the private `shifts` table, the anonymous-number trigger,
      and the two RPCs `top_scores` and `submit_shifts`; retires the v1 `scores` table).
+     After a schema change, run it again before shipping a build that needs it.
   2. Copy `data/game/leaderboard_config.tres` to
      `data/game/leaderboard_config.local.tres` (gitignored), fill in `base_url`
      (Project URL) and `anon_key` (the **publishable** key, `sb_publishable_...`;
@@ -138,6 +139,14 @@ at least once; desktop is fine for iteration.
    post when the board is back online.", the last synced board stays up, and the
    indicator turns red with "1 waiting to post". Go online and return to the title:
    the shift posts in the background and the indicator turns green.
+
+### Changing gameplay tuning
+
+`test_board_tuning.gd` fails when a default in the Shift, Road, Bus, Traffic, Capture,
+or Scoring group changes. If new scores can't fairly be compared with old ones, raise
+`BoardStamp.NUMBER` to start a fresh board. Either way, update
+`tests/game/fixtures/board_tuning.cfg`. The test can't see scoring changes made in code
+or plate positions in vehicle scenes, so make the same decision for those yourself.
 
 ## Perfect-score simulation
 

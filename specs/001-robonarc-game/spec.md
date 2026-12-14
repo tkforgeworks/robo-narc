@@ -554,6 +554,13 @@ the game proceeds normally with a local-only note.
   captures as false positives, missed violators and violators still inside capture
   range at the buzzer as false negatives), and the board MUST list each entry's F1
   beside its points.
+- **FR-040b**: Every shift MUST record the game version it was played on and a board
+  number, both fixed when the shift ends, so a shift that waits offline keeps them
+  across an update. Top scores, ranks, and personal bests MUST only count shifts on
+  the same board. The number is raised by hand, only when tuning or scoring changes
+  fundamentally; earlier scores stay on their own board. Scores and builds from before
+  boards were numbered belong to board 1, version `unknown`. An automated test MUST
+  fail when gameplay tuning changes without that decision being recorded.
 - **FR-041**: The game MUST never block or delay gameplay or screen transitions on
   network activity. A failed fetch MUST fall back to the last synced board (cached on
   disk) with a brief note and no error dialog; a failed submission MUST say the shift

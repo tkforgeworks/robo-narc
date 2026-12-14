@@ -20,6 +20,7 @@ var client: LeaderboardClient
 var pending_path: String = PendingStore.DEFAULT_PATH
 var cache_path: String = BoardCache.DEFAULT_PATH
 var config: TuningConfig  # null -> Tuning.config
+var board: int = BoardStamp.NUMBER
 
 var status: Status = Status.DISABLED
 var pending: PendingStore
@@ -34,7 +35,7 @@ func _ready() -> void:
 	if config == null:
 		config = Tuning.config
 	pending = PendingStore.new(pending_path)
-	cache = BoardCache.new(cache_path)
+	cache = BoardCache.new(cache_path, board)
 	if client == null:
 		client = LeaderboardClient.new()
 	if client.get_parent() == null:
@@ -79,7 +80,7 @@ func refresh_board() -> void:
 	if not client.is_enabled() or client.fetch_pending():
 		return
 	_set_status(Status.SYNCING)
-	client.fetch_top(config.top_count)
+	client.fetch_top(config.top_count, board)
 
 
 ## Queues the shift and tries to send at once. False when submits are off (no

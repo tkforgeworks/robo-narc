@@ -70,6 +70,15 @@ MOVING_TRAFFIC and logs a warning.
 | played_at | int | unix seconds |
 | identity | PlayerIdentity | set by IdentityEntry; anonymous until then |
 | submission_id | String | UUID v4, assigned by LeaderboardService.submit |
+| game_version | String | stamped by `ScoreKeeper.finish()`; `unknown` when missing |
+| board | int | stamped by `ScoreKeeper.finish()`; 1 when missing |
+
+### BoardStamp (`src/game/shift/board_stamp.gd`)
+
+`NUMBER` is the leaderboard this build plays on, and `game_version()` reads
+`project.godot`. `tests/game/test_board_tuning.gd` compares the gameplay tuning with
+`tests/game/fixtures/board_tuning.cfg` and fails when they differ: decide whether to
+raise `NUMBER`, then update the fixture.
 
 ### PlayerIdentity (`src/game/services/player_identity.gd`)
 
@@ -94,8 +103,9 @@ oldest first, capped at 500. Rows leave only when a `SubmitReceipt` names them.
 
 ### BoardCache (`src/game/services/board_cache.gd`)
 
-The last `top_scores` answer (`entries` plus `fetched_at` unix seconds) in
-`user://board_cache.json`, shown while offline.
+The last `top_scores` answer (`entries`, `fetched_at` unix seconds, and `board`) in
+`user://board_cache.json`, shown while offline. Ignored when it holds another board;
+a file with no `board` is board 1.
 
 ### LeaderboardEntry (`src/game/services/leaderboard_entry.gd`)
 
@@ -203,7 +213,7 @@ value)` which writes to the matching `VehicleStyle` and emits `style_changed`.
 | `user://settings.cfg` | ConfigFile | `[audio] master, music, sfx` (0..1 linear); `[player] last_name` |
 | `user://tuning_overrides.cfg` | ConfigFile | `[tuning] <property>=<value>`, `[style.<key>] plate_rect, left_light_rect, right_light_rect`; debug builds only |
 | `user://pending_shifts.json` | JSON array | ShiftResult objects waiting for the board, oldest first, max 500 |
-| `user://board_cache.json` | JSON object | `fetched_at` and the last top-N entries |
+| `user://board_cache.json` | JSON object | `board`, `fetched_at`, and the last top-N entries |
 
 ## Remote schema
 
