@@ -209,8 +209,10 @@ jobs:
             echo "targets=$TARGETS"
           } >> "$GITHUB_OUTPUT"
 
-  # Cheap and first, so a bad credential or an open bucket stops the run before
-  # any build exists. Uses object calls only: the token cannot see the bucket.
+  # Cheap and first, so a bad credential stops the run before any build exists.
+  # Uses object calls only: the token cannot see the bucket's settings, so this
+  # cannot tell whether a custom domain or the r2.dev URL has made the bucket
+  # public. Check both are off in the Cloudflare dashboard.
   storage-check:
     if: needs.check-release.outputs.should-release == 'true'
     needs: check-release
@@ -232,7 +234,7 @@ jobs:
           check R2_BUCKET "$R2_BUCKET" '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$' 'is not a bucket name'
           $ok
 
-      - name: Write to the bucket, and confirm a stranger cannot read it
+      - name: Write to the bucket, and confirm the endpoint refuses an unsigned read
         run: |
           echo "access check" > check.txt
           aws s3 cp check.txt "s3://$R2_BUCKET/$KEY" --endpoint-url "$R2_ENDPOINT" --only-show-errors
