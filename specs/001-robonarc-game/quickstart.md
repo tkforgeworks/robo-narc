@@ -20,8 +20,8 @@ Validation guide for the feature. Implementation details are in
      not the secret key), and set `enabled = true`. The local file wins over the committed one.
      Editor runs fetch the board but never submit unless `submit_from_editor = true`,
      and any rows they do write carry `client = 'editor'` for easy cleanup.
-  3. For CI-built web releases, add repository secrets `SUPABASE_URL` and
-     `SUPABASE_ANON_KEY`; the export job writes the same local file from them.
+  3. The repository secrets `SUPABASE_URL` and `SUPABASE_ANON_KEY` hold the same two
+     values for released builds. CI does not use them.
 
 ## Setup
 
@@ -164,12 +164,28 @@ the run's step summary.
 
 ## CI
 
-`.github/workflows/ci.yml` runs the test command above, then five exports in
-parallel on every push to `main`: tuning (debug) and release builds for web and
-Windows, and a release Android APK. Each lands as a downloadable artifact on the
-run (`tf3-web-tuning`, `tf3-web`, `tf3-windows-tuning`, `tf3-windows`,
-`tf3-android`). Secrets: `SUPABASE_URL` and `SUPABASE_ANON_KEY` enable the
-leaderboard in every build; `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_USER`,
-and `ANDROID_KEYSTORE_PASSWORD` sign the APK for the store, otherwise it is signed
-with a throwaway keystore that installs for playtesting only. A red `test` job or
-a failed export blocks the change.
+`.github/workflows/ci.yml` calls the reusable `ci-godot.yml` on every push outside
+`main` and every PR into `main` or a release branch. One job runs the tests, posts the
+perfect-score tables, then exports the web build in release mode to check that it still
+exports and stays under the size limit. The export is discarded: builds are confidential
+and run artifacts on a public repo are not. The check reports as `ci / ci`, and a red
+check blocks the merge into `main`.
+
+CI does not export Windows or Android. Export those locally.
+
+## Android export
+
+Needs JDK 17, the Android SDK (`platform-tools`, `build-tools;35.0.0`,
+`platforms;android-35`), and a keystore. Set all three under Editor Settings > Export >
+Android, then:
+
+```powershell
+godot --headless --path . --export-debug "Android" build/android/TF3.apk
+```
+
+`project.godot` must keep `rendering/textures/vram_compression/import_etc2_astc=true`.
+Without it the headless Android export silently fails its texture-format check. Our
+textures import lossless, so the setting changes nothing for them.
+
+The CI steps that used to build the APK (SDK install, keystore, editor settings) are in
+git history: `git show 7191910:.github/workflows/ci.yml`.

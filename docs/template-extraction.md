@@ -9,7 +9,7 @@ gameplay code. Everything else is TF3.
 
 | Layer | Directories | Rule |
 |-------|-------------|------|
-| `[core]` template | `src/core/`, `scenes/core/`, `tests/core/`, `data/core/`, `addons/gut/`, `.github/workflows/ci.yml`, `.gutconfig.json`, `.gitattributes`, `.specify/`, `.claude/` | Never references `src/game/` or `scenes/game/`. Depends only on Godot, GUT, and the one autoload |
+| `[core]` template | `src/core/`, `scenes/core/`, `tests/core/`, `data/core/`, `addons/gut/`, `.github/workflows/`, `.gutconfig.json`, `.gitattributes`, `.specify/`, `.claude/` | Never references `src/game/` or `scenes/game/`. Depends only on Godot, GUT, and the one autoload |
 | Game | `src/game/`, `scenes/game/`, `scenes/screens/`, `data/game/`, `assets/`, `specs/` | May depend on core freely |
 
 The only core autoload is `Tuning` (`src/core/tuning/tuning.gd`); the game layer adds its own (`Leaderboard`). Core nodes that need
@@ -84,7 +84,8 @@ and are the smoke test of the template itself.
 
 | File | Purpose |
 |------|---------|
-| `.github/workflows/ci.yml` | `test` job (headless GUT) then an export matrix (web and Windows in tuning and release flavours, Android release) with a compressed-size gate on the release web build and optional leaderboard / keystore secrets |
+| `.github/workflows/ci-godot.yml` | Reusable job: headless GUT tests, an optional post-test command, then a release web export that is checked against a size limit and discarded. No uploads, no secrets. Planned to move to `tkforgeworks/.github` (TKFW-119) |
+| `.github/workflows/ci.yml` | Thin caller: org-standard triggers, the pinned Godot version, and the game's own post-test command (replace or drop it) |
 | `.gutconfig.json` | GUT dirs, prefix, exit codes |
 | `.gitattributes` | LF normalisation so Windows and CI agree |
 | `export_presets.cfg` | Web (no threads), Windows Desktop, Android (landscape) presets |
@@ -109,8 +110,8 @@ and are the smoke test of the template itself.
    `VirtualButton.action` in `touch_controls.tscn`.
 6. Run `godot --headless --path . --import` then the GUT command from `CLAUDE.md`.
    The core suites must pass before any game code exists.
-7. Push: CI runs the tests and the web export. Set `WEB_BUNDLE_LIMIT_MB` to the
-   target store's limit.
+7. Push: CI runs the tests and the web export check. Set `web-bundle-limit-mb` in
+   `ci.yml` to the target store's limit, and remove the `post-test-command`.
 
 ## Things that look core but are not
 
