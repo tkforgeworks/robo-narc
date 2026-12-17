@@ -202,11 +202,20 @@ Never tag by hand, and never edit the version fields yourself: the bump scripts 
    needs `op` and the AWS CLI.
 4. When an RC is good, run `scripts/release/bump-version.ps1 final`. It opens the PR into
    `main`, and merging that cuts the stable release.
+5. After a stable release is published, the `itch` job in `release.yml` pushes its web
+   build from R2 to https://tkforgeworks.itch.io/tf3 with butler (channel `html5`, labelled
+   with the version). RCs never go there. If the job fails, the release stands: re-run
+   only that job, or run `republish-itch` from the Actions tab with the version.
 
 | In the bucket | Holds | Kept |
 |---|---|---|
 | `rc/tf3/v0.1.0-rc.1/` | `web`, `windows`, `web-tuning`, `windows-tuning` zips | 30 days |
 | `stable/tf3/v0.1.0/` | `web`, `windows` zips | always |
+
+On itch.io, each butler channel is one upload on the page, and later pushes update it in
+place. After the first push to a page, open its edit screen and tick "This file will be
+played in the browser" for that upload (the page's kind must be HTML), then delete any
+older hand-made upload. butler cannot do either.
 
 Release notes are generated from commit subjects. To write them by hand instead, commit
 `docs/release-notes/v<version>.md` before the version is released. 0.1.0 and its first RC
@@ -216,10 +225,13 @@ The tuning builds are debug exports with the F1 menu. To play a web zip, unzip i
 serve the folder as above.
 
 The workflow needs the secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`,
-`SUPABASE_URL`, and `SUPABASE_ANON_KEY`, and the variable `R2_BUCKET`. Android is off until
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `BUTLER_API_KEY` (an itch.io API key, also in
+1Password; it can act on the whole itch account), and the variable `R2_BUCKET`. Android is off until
 `build-android: true` is set in `release.yml`. To test pipeline changes without releasing,
 call it from a scratch branch with `dry-run: true`: it builds and uploads under
-`rc/tf3/dry-run-<run id>/` and publishes nothing.
+`rc/tf3/dry-run-<run id>/` and publishes nothing. To rehearse the itch.io push, call
+`publish-itch.yml` from a scratch branch with an RC version, `allow-prerelease: true`, and a
+separate draft page such as `tkforgeworks/tf3-pipeline-test`, never the live one.
 
 ## Android export
 

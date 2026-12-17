@@ -87,7 +87,9 @@ and are the smoke test of the template itself.
 | `.github/workflows/ci-godot.yml` | Reusable job: headless GUT tests, an optional post-test command, then a release web export that is checked against a size limit and discarded. No uploads, no secrets. Planned to move to `tkforgeworks/.github` (TKFW-119) |
 | `.github/workflows/ci.yml` | Thin caller: org-standard triggers, the pinned Godot version, and the game's own post-test command (replace or drop it) |
 | `.github/workflows/release-godot.yml` | Reusable release: version check, test gate, web and Windows exports (Android behind a switch) uploaded to a private R2 bucket, then a notes-only GitHub release that creates the tag. Planned to move to `tkforgeworks/.github` (TKFW-119) |
-| `.github/workflows/release.yml` | Thin caller: Godot version, ticket prefix, build name, and which secrets the build hook gets |
+| `.github/workflows/release.yml` | Thin caller: Godot version, ticket prefix, build name, and which secrets the build hook gets; then the itch.io push after a stable release |
+| `.github/workflows/publish-itch.yml` | Reusable itch.io push: copies a stable web build from R2 to an itch.io page with a pinned, checksummed butler. Refuses RCs unless told it is a rehearsal. Planned to move to `tkforgeworks/.github` (TKFW-119) |
+| `.github/workflows/republish-itch.yml` | Manual caller: push an existing stable release to itch.io again. Set the page in it |
 | `scripts/release/bump-version.{ps1,sh}` | Set the version for an RC or a stable release, commit, and push |
 | `scripts/release/share-build.{ps1,sh}` | List stored builds and make expiring share links with a read-only token from 1Password; change the build name and item at the top |
 | `docs/release-notes/` | Not core: hand-written notes that replace the generated ones for one version |
@@ -120,7 +122,10 @@ and are the smoke test of the template itself.
    `ci.yml` to the target store's limit, and remove the `post-test-command`.
 8. For releases, set the inputs and secrets in `release.yml`, add the R2 secrets and the
    `R2_BUCKET` variable to the repo, and give the bucket a rule that deletes `rc/` after
-   30 days. Try it from a scratch branch with `dry-run: true` first.
+   30 days. Try it from a scratch branch with `dry-run: true` first. For itch.io, set
+   `itch-page` in `release.yml` and `republish-itch.yml`, make the page (kind HTML), and add
+   the `BUTLER_API_KEY` secret; drop the `itch` job and `republish-itch.yml` if the game is
+   not on itch.io.
 
 ## Things that look core but are not
 
