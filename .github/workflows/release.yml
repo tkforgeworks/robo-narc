@@ -32,3 +32,20 @@ jobs:
       R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
       BUILD_SECRET_1: ${{ secrets.SUPABASE_URL }}
       BUILD_SECRET_2: ${{ secrets.SUPABASE_ANON_KEY }}
+
+  # Runs after the release is published, so a failed upload leaves the release
+  # alone: re-run this job, or use republish-itch.yml later.
+  itch:
+    needs: release
+    if: needs.release.outputs.released == 'true' && needs.release.outputs.channel == 'stable'
+    uses: ./.github/workflows/publish-itch.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+      build-name: tf3
+      r2-bucket: ${{ vars.R2_BUCKET }}
+      itch-page: tkforgeworks/tf3
+    secrets:
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
