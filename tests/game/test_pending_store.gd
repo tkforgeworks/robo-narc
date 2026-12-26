@@ -58,6 +58,30 @@ func test_pending_ignores_a_corrupt_file() -> void:
 	assert_true(PendingStore.new(PENDING).is_empty())
 
 
+func test_shifts_queued_before_boards_were_numbered_go_to_the_first_board() -> void:
+	var file := FileAccess.open(PENDING, FileAccess.WRITE)
+	file.store_string('[{"score":7,"submission_id":"old"}]')
+	file.close()
+	var shift := PendingStore.new(PENDING).results[0]
+	assert_eq(shift.board, 1)
+	assert_eq(shift.game_version, "unknown")
+
+
+func test_board_cache_is_only_shown_for_its_own_board() -> void:
+	var entries: Array[LeaderboardEntry] = [LeaderboardEntry.new(1, "Ava K.", 2450)]
+	BoardCache.new(CACHE, 2).store(entries)
+	assert_true(BoardCache.new(CACHE, 2).has_entries())
+	assert_false(BoardCache.new(CACHE, 3).has_entries())
+
+
+func test_a_cache_from_before_boards_were_numbered_is_the_first_board() -> void:
+	var file := FileAccess.open(CACHE, FileAccess.WRITE)
+	file.store_string('{"fetched_at":5,"entries":[{"rank":1,"name":"Ava K.","score":1}]}')
+	file.close()
+	assert_true(BoardCache.new(CACHE, 1).has_entries())
+	assert_false(BoardCache.new(CACHE, 2).has_entries())
+
+
 func test_board_cache_round_trips_entries_and_time() -> void:
 	var cache := BoardCache.new(CACHE)
 	assert_false(cache.has_entries())

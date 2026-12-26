@@ -543,7 +543,9 @@ the game proceeds normally with a local-only note.
 - **FR-040**: On shift end the game MUST submit score, stat breakdown, and player
   identity to a single shared global leaderboard and MUST fetch the current top scores
   for the title and results screens. Both screens MUST show a sync indicator: green
-  when in sync, yellow while a request is out, red while offline.
+  when in sync, yellow while a request is out, red while offline. Only stable release
+  builds submit: release candidates, tuning builds, editor runs, and local exports
+  MUST show the board read-only, queue nothing, and say the score was not posted.
 - **FR-040a**: The title and results screens MUST show the top 20 entries (rank, name,
   score). The results screen MUST also show the player's own rank for the shift just
   played, even when that rank is outside the top 20, and MUST highlight the player's
@@ -552,6 +554,13 @@ the game proceeds normally with a local-only note.
   captures as false positives, missed violators and violators still inside capture
   range at the buzzer as false negatives), and the board MUST list each entry's F1
   beside its points.
+- **FR-040b**: Every shift MUST record the game version it was played on and a board
+  number, both fixed when the shift ends, so a shift that waits offline keeps them
+  across an update. Top scores, ranks, and personal bests MUST only count shifts on
+  the same board. The number is raised by hand, only when tuning or scoring changes
+  fundamentally; earlier scores stay on their own board. Scores and builds from before
+  boards were numbered belong to board 1, version `unknown`. An automated test MUST
+  fail when gameplay tuning changes without that decision being recorded.
 - **FR-041**: The game MUST never block or delay gameplay or screen transitions on
   network activity. A failed fetch MUST fall back to the last synced board (cached on
   disk) with a brief note and no error dialog; a failed submission MUST say the shift

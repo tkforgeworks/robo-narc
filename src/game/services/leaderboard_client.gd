@@ -48,13 +48,14 @@ func submit_pending() -> bool:
 	return _submit.busy
 
 
-func fetch_top(limit: int = 20) -> void:
+func fetch_top(limit: int = 20, board: int = BoardStamp.NUMBER) -> void:
 	if not is_enabled():
 		failed.emit(OP_FETCH, REASON_DISABLED)
 		return
 	if _fetch.busy:
 		return
-	if not _post(_fetch, LeaderboardRequests.PATH_TOP, {"p_limit": limit}):
+	var payload := LeaderboardRequests.top_scores_payload(limit, board)
+	if not _post(_fetch, LeaderboardRequests.PATH_TOP, payload):
 		failed.emit(OP_FETCH, LeaderboardRequests.REASON_NETWORK)
 
 

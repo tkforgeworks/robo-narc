@@ -14,14 +14,17 @@ Validation guide for the feature. Implementation details are in
   1. Run [contracts/supabase.sql](contracts/supabase.sql) in the project's SQL editor
      (idempotent; creates the private `shifts` table, the anonymous-number trigger,
      and the two RPCs `top_scores` and `submit_shifts`; retires the v1 `scores` table).
+     After a schema change, run it again before shipping a build that needs it.
   2. Copy `data/game/leaderboard_config.tres` to
      `data/game/leaderboard_config.local.tres` (gitignored), fill in `base_url`
      (Project URL) and `anon_key` (the **publishable** key, `sb_publishable_...`;
      not the secret key), and set `enabled = true`. The local file wins over the committed one.
-     Editor runs fetch the board but never submit unless `submit_from_editor = true`,
-     and any rows they do write carry `client = 'editor'` for easy cleanup.
+     Editor runs and local exports show the board but never submit unless you also set
+     `allow_submit = true`. Rows written from the editor carry `client = 'editor'` for
+     easy cleanup.
   3. The repository secrets `SUPABASE_URL` and `SUPABASE_ANON_KEY` hold the same two
-     values for released builds. CI does not use them.
+     values for the release workflow. CI does not use them. Only stable release builds
+     submit scores; RCs and tuning builds are read-only.
 
 ## Setup
 
@@ -137,6 +140,14 @@ at least once; desktop is fine for iteration.
    indicator turns red with "1 waiting to post". Go online and return to the title:
    the shift posts in the background and the indicator turns green.
 
+### Changing gameplay tuning
+
+`test_board_tuning.gd` fails when a default in the Shift, Road, Bus, Traffic, Capture,
+or Scoring group changes. If new scores can't fairly be compared with old ones, raise
+`BoardStamp.NUMBER` to start a fresh board. Either way, update
+`tests/game/fixtures/board_tuning.cfg`. The test can't see scoring changes made in code
+or plate positions in vehicle scenes, so make the same decision for those yourself.
+
 ## Perfect-score simulation
 
 `PerfectShiftSimulator` plays shifts with no input and counts every violator the
@@ -171,7 +182,56 @@ exports and stays under the size limit. The export is discarded: builds are conf
 and run artifacts on a public repo are not. The check reports as `ci / ci`, and a red
 check blocks the merge into `main`.
 
-CI does not export Windows or Android. Export those locally.
+CI does not export Windows or Android. The release workflow builds Windows; export
+Android locally.
+
+## Releasing
+
+Never tag by hand, and never edit the version fields yourself: the bump scripts keep
+`project.godot` and the Windows and Android versions in `export_presets.cfg` in step.
+
+1. On an up-to-date `v0.1.0/main`, run `scripts/release/bump-version.ps1 rc` (or the
+   `.sh`). It commits `Release candidate 0.1.0-rc.N` and pushes.
+2. `.github/workflows/release.yml` sees a version with no tag, runs the tests, builds,
+   uploads to the private R2 bucket, then publishes a prerelease with notes only, which
+   creates the tag. If any step fails there is no release and no tag: fix it and push, or
+   re-run.
+3. Share a build: `scripts/release/share-build.ps1` (or `.sh`) lists what is stored, and
+   `scripts/release/share-build.ps1 0.1.0-rc.1 windows 3` copies a three-day link to the
+   clipboard. Links last 7 days at most. It reads a read-only token from 1Password, so it
+   needs `op` and the AWS CLI.
+4. When an RC is good, run `scripts/release/bump-version.ps1 final`. It opens the PR into
+   `main`, and merging that cuts the stable release.
+5. After a stable release is published, the `itch` job in `release.yml` pushes its web
+   build from R2 to https://tkforgeworks.itch.io/tf3 with butler (channel `html5`, labelled
+   with the version). RCs never go there. If the job fails, the release stands: re-run
+   only that job, or run `republish-itch` from the Actions tab with the version.
+
+| In the bucket | Holds | Kept |
+|---|---|---|
+| `rc/tf3/v0.1.0-rc.1/` | `web`, `windows`, `web-tuning`, `windows-tuning` zips | 30 days |
+| `stable/tf3/v0.1.0/` | `web`, `windows` zips | always |
+
+On itch.io, each butler channel is one upload on the page, and later pushes update it in
+place. After the first push to a page, open its edit screen and tick "This file will be
+played in the browser" for that upload (the page's kind must be HTML), then delete any
+older hand-made upload. butler cannot do either.
+
+Release notes are generated from commit subjects. To write them by hand instead, commit
+`docs/release-notes/v<version>.md` before the version is released. 0.1.0 and its first RC
+do this, because their generated notes would list every commit since the project began.
+
+The tuning builds are debug exports with the F1 menu. To play a web zip, unzip it and
+serve the folder as above.
+
+The workflow needs the secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ENDPOINT`,
+`SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `BUTLER_API_KEY` (an itch.io API key, also in
+1Password; it can act on the whole itch account), and the variable `R2_BUCKET`. Android is off until
+`build-android: true` is set in `release.yml`. To test pipeline changes without releasing,
+call it from a scratch branch with `dry-run: true`: it builds and uploads under
+`rc/tf3/dry-run-<run id>/` and publishes nothing. To rehearse the itch.io push, call
+`publish-itch.yml` from a scratch branch with an RC version, `allow-prerelease: true`, and a
+separate draft page such as `tkforgeworks/tf3-pipeline-test`, never the live one.
 
 ## Android export
 

@@ -18,6 +18,10 @@ var played_at: int = 0
 var identity: PlayerIdentity = PlayerIdentity.anonymous()
 ## Client-side UUID so a resend after a lost answer never duplicates the row.
 var submission_id: String = ""
+## The version and leaderboard the shift was played on, stamped when it ends and
+## kept while it waits offline. The defaults are what an unstamped shift gets.
+var game_version: String = BoardStamp.UNKNOWN_VERSION
+var board: int = BoardStamp.FIRST
 
 
 func true_positives() -> int:
@@ -55,6 +59,8 @@ func to_dict() -> Dictionary:
 		"duration_sec": duration_sec,
 		"played_at": played_at,
 		"submission_id": submission_id,
+		"game_version": game_version,
+		"board": board,
 	}
 	data.merge(identity.to_dict())
 	return data
@@ -71,6 +77,8 @@ static func from_dict(data: Dictionary) -> ShiftResult:
 	result.duration_sec = float(data.get("duration_sec", 0.0))
 	result.played_at = int(data.get("played_at", 0))
 	result.submission_id = str(data.get("submission_id", ""))
+	result.game_version = str(data.get("game_version", BoardStamp.UNKNOWN_VERSION))
+	result.board = int(data.get("board", BoardStamp.FIRST))
 	result.identity = PlayerIdentity.from_dict(data)
 	return result
 

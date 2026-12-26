@@ -14,7 +14,7 @@ const COUNTDOWN_VISIBLE_SEC := 10.0
 const POSTING_TEXT := "Posting to the board..."
 const WAITING_TEXT := "Saved. It will post when the board is back online."
 const NOT_POSTED_TEXT := "Not posted: no board configured"
-const EDITOR_TEXT := "Not posted: editor run"
+const TEST_BUILD_TEXT := "Not posted: test build"
 
 var config: TuningConfig
 ## Injectable for tests; null uses the `Leaderboard` autoload.
@@ -83,7 +83,7 @@ func _on_identity_chosen(identity: PlayerIdentity) -> void:
 		if not identity.is_anonymous():
 			_board.highlight(identity.display_name(), _result.score)
 	else:
-		_rank_label.text = EDITOR_TEXT if leaderboard.is_enabled() else NOT_POSTED_TEXT
+		_rank_label.text = TEST_BUILD_TEXT if leaderboard.is_enabled() else NOT_POSTED_TEXT
 	_on_status_changed(leaderboard.status)
 
 

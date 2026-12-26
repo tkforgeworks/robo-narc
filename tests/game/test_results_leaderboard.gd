@@ -33,12 +33,12 @@ func _clear_files() -> void:
 	BoardCache.new(CACHE).clear()
 
 
-func _make_service(submit_from_editor: bool) -> LeaderboardService:
+func _make_service(allow_submit: bool) -> LeaderboardService:
 	var config := LeaderboardConfig.new()
 	config.base_url = "https://x.supabase.co"
 	config.anon_key = "sb_publishable_k"
 	config.enabled = true
-	config.submit_from_editor = submit_from_editor
+	config.allow_submit = allow_submit
 	var client := LeaderboardClient.new()
 	client.config = config
 	client.transport_factory = func() -> LeaderboardTransport:
@@ -160,10 +160,7 @@ func test_offline_submit_waits_on_disk_and_says_so() -> void:
 	assert_eq(_board().note_text(), "")
 
 
-func test_editor_run_without_opt_in_is_not_posted() -> void:
-	if not OS.has_feature("editor"):
-		pass_test("only meaningful under the editor binary")
-		return
+func test_read_only_build_says_the_score_is_not_posted() -> void:
 	_stubs = []
 	var read_only := _make_service(false)
 	var screen: ResultsScreen = RESULTS_SCENE.instantiate()
@@ -172,7 +169,7 @@ func test_editor_run_without_opt_in_is_not_posted() -> void:
 	add_child_autofree(screen)
 	screen.enter(_result(5))
 	(screen.get_node("%IdentityEntry") as IdentityEntry).skip()
-	assert_eq((screen.get_node("%RankLabel") as Label).text, ResultsScreen.EDITOR_TEXT)
+	assert_eq((screen.get_node("%RankLabel") as Label).text, ResultsScreen.TEST_BUILD_TEXT)
 	assert_eq(read_only.pending_count(), 0)
 
 

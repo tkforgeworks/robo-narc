@@ -13,7 +13,7 @@ func _config(enabled: bool = true) -> LeaderboardConfig:
 	config.base_url = URL
 	config.anon_key = KEY
 	config.enabled = enabled
-	config.submit_from_editor = true  # tests run under the editor binary
+	config.allow_submit = true
 	return config
 
 
@@ -50,13 +50,14 @@ func _result(score: int, named: bool = true) -> ShiftResult:
 
 
 func test_fetch_sends_contract_request_and_parses_entries() -> void:
-	_client.fetch_top(20)
+	_client.fetch_top(20, 2)
 	var call := _fetch_stub().last()
 	assert_eq(call["url"], "https://example.supabase.co/rest/v1/rpc/top_scores")
 	assert_true(call["headers"].has("apikey: %s" % KEY))
 	assert_true(call["headers"].has("Authorization: Bearer %s" % KEY))
 	assert_true(call["headers"].has("Content-Type: application/json"))
-	assert_eq(call["body"], '{"p_limit":20}')
+	assert_eq(int(_fetch_stub().last_json()["p_limit"]), 20)
+	assert_eq(int(_fetch_stub().last_json()["p_board"]), 2)
 	assert_eq(call["timeout"], _client.timeout_sec)
 	_fetch_stub().respond(200,
 			'[{"rank":1,"name":"Ava K.","score":2450,"f1":0.87},{"rank":2,"name":"anonymous 07","score":10,"f1":null},'
@@ -99,11 +100,8 @@ func test_disabled_config_fails_immediately_without_requests() -> void:
 	assert_eq(_submit_stub().calls.size(), 0)
 
 
-func test_editor_runs_fetch_but_do_not_submit_unless_opted_in() -> void:
-	if not OS.has_feature("editor"):
-		pass_test("only meaningful under the editor binary")
-		return
-	_client.config.submit_from_editor = false
+func test_builds_without_submit_permission_only_read() -> void:
+	_client.config.allow_submit = false
 	assert_true(_client.is_enabled())
 	assert_false(_client.submit_enabled())
 	_client.submit_batch([_result(10)])
@@ -111,7 +109,6 @@ func test_editor_runs_fetch_but_do_not_submit_unless_opted_in() -> void:
 	assert_eq(_submit_stub().calls.size(), 0, "nothing sent")
 	_client.fetch_top()
 	assert_eq(_fetch_stub().calls.size(), 1, "reads still work")
-	assert_eq(LeaderboardRequests.platform_tag(), "editor")
 
 
 func test_second_fetch_while_pending_is_ignored() -> void:
@@ -157,6 +154,21 @@ func test_submit_batch_sends_one_rpc_and_parses_receipts() -> void:
 	assert_false(_client.submit_pending())
 
 
+func test_shifts_are_sent_with_the_version_and_board_they_were_played_on() -> void:
+	var old := _result(10)
+	old.game_version = "0.1.0"
+	old.board = 1
+	var newer := _result(20)
+	newer.game_version = "0.2.0"
+	newer.board = 2
+	_client.submit_batch([old, newer])
+	var shifts: Array = _submit_stub().last_json()["p_shifts"]
+	assert_eq(shifts[0]["game_version"], "0.1.0")
+	assert_eq(int(shifts[0]["board"]), 1)
+	assert_eq(shifts[1]["game_version"], "0.2.0")
+	assert_eq(int(shifts[1]["board"]), 2)
+
+
 func test_submit_failures_report_a_reason() -> void:
 	_client.submit_batch([_result(1)])
 	_submit_stub().respond(400, '{"message":"bad"}')
@@ -200,6 +212,26 @@ func test_entry_display_name_rules() -> void:
 	assert_eq(LeaderboardEntry.display_name(""), "???")
 	assert_eq(LeaderboardEntry.display_name("A<b>"), "???")
 	assert_eq(LeaderboardEntry.display_name("abcdefghijklmnopq"), "abcdefghijklmnop")
+
+
+func test_editor_runs_are_tagged_editor() -> void:
+	if not OS.has_feature("editor"):
+		pass_test("only meaningful under the editor binary")
+		return
+	assert_eq(LeaderboardRequests.platform_tag(), "editor")
+
+
+func test_submitting_is_off_until_a_build_allows_it() -> void:
+	var config := LeaderboardConfig.new()
+	config.enabled = true
+	config.base_url = URL
+	config.anon_key = KEY
+	assert_true(config.is_usable())
+	assert_false(config.allows_submit(), "an export with only the board configured is read-only")
+	config.allow_submit = true
+	assert_true(config.allows_submit())
+	config.enabled = false
+	assert_false(config.allows_submit(), "a disabled board never takes scores")
 
 
 func test_config_precedence_and_usability() -> void:

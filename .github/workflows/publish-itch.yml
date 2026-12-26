@@ -1,0 +1,173 @@
+# [core] Reusable itch.io publish: copies a stored web build from the private R2
+# bucket to an itch.io page with butler. It builds nothing, so it can be re-run
+# for any version that is still in the bucket. Moves to tkforgeworks/.github
+# with release-godot.yml (TKFW-119).
+#
+# Only the release web build is ever pushed: the file name is exact, so a tuning
+# build cannot match. RCs are refused unless allow-prerelease is set, which is
+# for rehearsing on a separate draft page and never for the live one.
+#
+# BUTLER_API_KEY stands in for `butler login`. It gives access to the whole
+# itch.io account, so only the steps that call butler get it.
+#
+# itch.io setup that butler cannot do:
+#   - the page must exist, with Kind of project set to HTML
+#   - after the first push to a channel, tick "This file will be played in the
+#     browser" for the new upload on the page's edit screen
+name: Publish to itch.io
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Version to publish, without the v prefix'
+        required: true
+        type: string
+      build-name:
+        description: 'Short lower-case game name used in the R2 path and file names'
+        required: true
+        type: string
+      r2-bucket:
+        description: 'Private R2 bucket that holds the builds'
+        required: true
+        type: string
+      itch-page:
+        description: 'itch.io page as user/game'
+        required: true
+        type: string
+      itch-channel:
+        description: 'butler channel. Each channel is one upload on the page'
+        required: false
+        type: string
+        default: 'html5'
+      allow-prerelease:
+        description: 'Accept an RC. For rehearsals on a draft page only'
+        required: false
+        type: boolean
+        default: false
+      butler-version:
+        description: 'butler release to use (pin it)'
+        required: false
+        type: string
+        default: '15.32.0'
+      butler-sha256:
+        description: 'SHA-256 of that release''s linux-amd64 zip. Change it with the version'
+        required: false
+        type: string
+        default: '2335971394ef6596f95ded0833e85ee28755e13761716ef4c91d6b11f69162f5'
+    secrets:
+      R2_ACCESS_KEY_ID:
+        required: true
+      R2_SECRET_ACCESS_KEY:
+        required: true
+      R2_ENDPOINT:
+        required: true
+      BUTLER_API_KEY:
+        description: 'From https://itch.io/user/settings/api-keys'
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: itch-${{ inputs.itch-page }}-${{ inputs.itch-channel }}
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ inputs.version }}
+      PAGE: ${{ inputs.itch-page }}
+      CHANNEL: ${{ inputs.itch-channel }}
+    steps:
+      - name: Check this version may be published
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ALLOW_PRERELEASE: ${{ inputs.allow-prerelease }}
+          BUILD_NAME: ${{ inputs.build-name }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || fail "'$VERSION' is not X.Y.Z or X.Y.Z-rc.N"
+          [[ "$PAGE" =~ ^[a-z0-9_-]+/[a-z0-9_-]+$ ]] || fail "'$PAGE' is not user/game"
+          [[ "$CHANNEL" =~ ^[a-z0-9-]+$ ]] || fail "'$CHANNEL' is not a channel name"
+
+          FOLDER=stable
+          if [[ "$VERSION" == *-rc.* ]]; then
+            [[ "$ALLOW_PRERELEASE" == true ]] || fail "v$VERSION is a release candidate, and only stable releases go to itch.io"
+            FOLDER=rc
+          fi
+          STATE=$(gh release view "v$VERSION" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"') \
+            || fail "v$VERSION has no GitHub release"
+          EXPECTED="false false"
+          [[ "$FOLDER" == rc ]] && EXPECTED="false true"
+          [[ "$STATE" == "$EXPECTED" ]] || fail "The GitHub release v$VERSION is a draft or has the wrong pre-release setting"
+          echo "key=$FOLDER/$BUILD_NAME/v$VERSION/$BUILD_NAME-v$VERSION-web.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Download the web build from R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ inputs.r2-bucket }}
+          KEY: ${{ steps.check.outputs.key }}
+        run: |
+          aws s3 cp "s3://$R2_BUCKET/$KEY" "$RUNNER_TEMP/web.zip" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          unzip -q "$RUNNER_TEMP/web.zip" -d "$RUNNER_TEMP/web"
+          for f in index.html index.js index.wasm index.pck; do
+            test -s "$RUNNER_TEMP/web/$f" || { echo "::error::$KEY has no $f at the top level"; exit 1; }
+          done
+          echo "Got $KEY ($(stat -c %s "$RUNNER_TEMP/web.zip") bytes)"
+
+      - name: Install butler ${{ inputs.butler-version }}
+        env:
+          BUTLER_VERSION: ${{ inputs.butler-version }}
+          BUTLER_SHA256: ${{ inputs.butler-sha256 }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/butler.zip" "https://broth.itch.zone/butler/linux-amd64/$BUTLER_VERSION/archive/default"
+          echo "$BUTLER_SHA256  $RUNNER_TEMP/butler.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/butler.zip" -d "$RUNNER_TEMP/butler"
+          chmod +x "$RUNNER_TEMP/butler/butler"
+          "$RUNNER_TEMP/butler/butler" version
+
+      # Lists the page's channels, so a bad key or page name stops here.
+      - name: Check the API key and page
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: |
+          [[ -n "$BUTLER_API_KEY" ]] || { echo "::error::BUTLER_API_KEY is not set"; exit 1; }
+          "$RUNNER_TEMP/butler/butler" status "$PAGE"
+
+      # --if-changed makes a re-run of a finished push do nothing.
+      - name: Push to itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: |
+          "$RUNNER_TEMP/butler/butler" push "$RUNNER_TEMP/web" "$PAGE:$CHANNEL" --userversion "$VERSION" --if-changed
+
+      # butler status exits 0 for a missing channel, so look for the version.
+      - name: Confirm itch.io lists this version
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: |
+          for _ in {1..12}; do
+            STATUS=$("$RUNNER_TEMP/butler/butler" status "$PAGE:$CHANNEL")
+            if grep -qE "[| ]${VERSION//./\\.}[| ]" <<< "$STATUS"; then
+              echo "$STATUS"
+              echo "v$VERSION is on $PAGE:$CHANNEL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "$STATUS"
+          echo "::error::itch.io does not list v$VERSION on $PAGE:$CHANNEL"
+          exit 1

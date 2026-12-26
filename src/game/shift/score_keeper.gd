@@ -70,6 +70,8 @@ func apply_miss(verdict: Verdict) -> void:
 
 
 func finish() -> ShiftResult:
+	_result.game_version = BoardStamp.game_version()
+	_result.board = BoardStamp.NUMBER
 	DebugLog.info(TAG, "shift over: %s" % _result.summary())
 	return _result
 

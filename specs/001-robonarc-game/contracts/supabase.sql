@@ -5,6 +5,8 @@
 -- the anon role only gets the two RPCs at the bottom.
 -- Apply once in the Supabase SQL editor (Dashboard -> SQL -> New query -> Run).
 -- Idempotent: safe to re-run. Retires the v1 `scores` table and functions.
+-- One transaction: a running game never sees it half applied.
+begin;
 
 -- v1 objects: a different return type means the function must be dropped.
 drop function if exists public.rank_for_score(integer);
@@ -50,6 +52,13 @@ alter table public.shifts add column if not exists f1 numeric(4,3);
 alter table public.shifts drop constraint if exists shifts_f1_check;
 alter table public.shifts add constraint shifts_f1_check check (f1 is null or (f1 >= 0 and f1 <= 1));
 
+-- v2.2: the game version a shift was played on, and the board it counts on. Boards
+-- are ranked separately. Rows and clients from before this are board 1, 'unknown'.
+alter table public.shifts add column if not exists game_version text not null default 'unknown';
+alter table public.shifts add column if not exists board integer not null default 1;
+alter table public.shifts drop constraint if exists shifts_board_check;
+alter table public.shifts add constraint shifts_board_check check (board >= 1);
+
 create index if not exists shifts_score_desc_idx on public.shifts (score desc, created_at asc);
 create index if not exists shifts_email_idx on public.shifts (email);
 
@@ -79,17 +88,19 @@ alter table public.shifts enable row level security;
 revoke all on table public.shifts from anon, authenticated;
 revoke all on sequence public.anonymous_seq from anon, authenticated;
 
--- One entry per player: the best shift of each email, and each anonymous shift.
+-- One entry per player and board: the best shift of each email on that board, and
+-- each anonymous shift.
 -- Internal: not granted to clients.
 drop function if exists public.board_entries();
 create function public.board_entries()
-returns table (entry_key text, display_name text, score integer, f1 numeric, created_at timestamptz)
+returns table (board integer, entry_key text, display_name text, score integer, f1 numeric, created_at timestamptz)
 language sql
 stable
 security definer
 set search_path = public
 as $$
-  select distinct on (coalesce(s.email, 'anon:' || s.id::text))
+  select distinct on (s.board, coalesce(s.email, 'anon:' || s.id::text))
+         s.board,
          coalesce(s.email, 'anon:' || s.id::text) as entry_key,
          case when s.email is null
               then 'anonymous ' || lpad(s.anon_no::text, 2, '0')
@@ -99,12 +110,16 @@ as $$
          s.f1,
          s.created_at
   from public.shifts s
-  order by coalesce(s.email, 'anon:' || s.id::text), s.score desc, s.created_at asc;
+  order by s.board, coalesce(s.email, 'anon:' || s.id::text), s.score desc, s.created_at asc;
 $$;
 revoke all on function public.board_entries() from public, anon, authenticated;
 
--- Ties share the better rank, the same rule submit_shifts uses.
-create function public.top_scores(p_limit integer default 20)
+-- Ties share the better rank, the same rule submit_shifts uses. p_board stays
+-- defaulted to 1, whatever board is current: builds from before v2.2 don't send
+-- it, and they belong on board 1. There must be only one top_scores, or their
+-- call becomes ambiguous.
+drop function if exists public.top_scores(integer, integer);
+create function public.top_scores(p_limit integer default 20, p_board integer default 1)
 returns table (rank integer, name text, score integer, f1 numeric)
 language sql
 stable
@@ -116,15 +131,18 @@ as $$
          b.score,
          b.f1
   from public.board_entries() b
+  where b.board = coalesce(p_board, 1)
   order by b.score desc, b.created_at asc
   limit least(greatest(coalesce(p_limit, 20), 1), 100);
 $$;
 
 -- Inserts a batch (at most 50) and answers with one receipt per shift: the
 -- player's rank, board name, and the score that rank is for (a returning
--- player's best). A resend of an already-stored submission_id inserts nothing
--- and still gets its receipt, so lost answers never duplicate rows. Any row
--- that fails a CHECK fails the whole batch (HTTP 400), which the client drops.
+-- player's best), all on that shift's own board: a batch may mix boards. A resend
+-- of an already-stored submission_id inserts nothing and still gets its receipt,
+-- so lost answers never duplicate rows. Any row that fails a CHECK fails the
+-- whole batch (HTTP 400), which the client drops, so an odd game_version is
+-- cleaned up rather than refused.
 create or replace function public.submit_shifts(p_shifts jsonb)
 returns table (submission_id uuid, rank integer, name text, best_score integer)
 language plpgsql
@@ -138,7 +156,8 @@ begin
   end if;
 
   insert into public.shifts (submission_id, email, first_name, last_initial,
-                             score, correct, wrong, missed, empty, duration_sec, client, f1)
+                             score, correct, wrong, missed, empty, duration_sec, client, f1,
+                             game_version, board)
   select (s->>'submission_id')::uuid,
          nullif(lower(btrim(s->>'email')), ''),
          nullif(btrim(s->>'first_name'), ''),
@@ -150,7 +169,9 @@ begin
          coalesce((s->>'empty')::integer, 0),
          (s->>'duration_sec')::integer,
          coalesce(nullif(btrim(s->>'client'), ''), 'unknown'),
-         (s->>'f1')::numeric
+         (s->>'f1')::numeric,
+         coalesce(nullif(left(regexp_replace(s->>'game_version', '[^A-Za-z0-9.+_-]', '', 'g'), 32), ''), 'unknown'),
+         coalesce((s->>'board')::integer, 1)
   from jsonb_array_elements(p_shifts) s
   on conflict (submission_id) do nothing;
 
@@ -159,20 +180,25 @@ begin
     select (w.value->>'submission_id')::uuid as sid, w.ordinality
     from jsonb_array_elements(p_shifts) with ordinality w
   ),
-  board as (
+  entries as (
     select * from public.board_entries()
   )
   select sh.submission_id,
-         (1 + (select count(*) from board o where o.score > b.score))::integer,
+         (1 + (select count(*) from entries o where o.board = b.board and o.score > b.score))::integer,
          b.display_name,
          b.score
   from wanted
   join public.shifts sh on sh.submission_id = wanted.sid
-  join board b on b.entry_key = coalesce(sh.email, 'anon:' || sh.id::text)
+  join entries b on b.board = sh.board and b.entry_key = coalesce(sh.email, 'anon:' || sh.id::text)
   order by wanted.ordinality;
 end
 $$;
 
 grant usage on schema public to anon;
-grant execute on function public.top_scores(integer) to anon;
+grant execute on function public.top_scores(integer, integer) to anon;
 grant execute on function public.submit_shifts(jsonb) to anon;
+
+-- Tell the REST layer about the new signature now rather than at its next reload.
+notify pgrst, 'reload schema';
+
+commit;
