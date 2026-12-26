@@ -190,8 +190,8 @@ Android locally.
 Never tag by hand, and never edit the version fields yourself: the bump scripts keep
 `project.godot` and the Windows and Android versions in `export_presets.cfg` in step.
 
-1. On an up-to-date `v0.1.0/main`, run `scripts/release/bump-version.ps1 rc` (or the
-   `.sh`). It commits `Release candidate 0.1.0-rc.N` and pushes.
+1. On an up-to-date release branch `vX.Y.Z/main`, run `scripts/release/bump-version.ps1 rc`
+   (or the `.sh`). It commits `Release candidate X.Y.Z-rc.N` and pushes.
 2. `.github/workflows/release.yml` sees a version with no tag, runs the tests, builds,
    uploads to the private R2 bucket, then publishes a prerelease with notes only, which
    creates the tag. If any step fails there is no release and no tag: fix it and push, or
@@ -206,6 +206,9 @@ Never tag by hand, and never edit the version fields yourself: the bump scripts 
    build from R2 to https://tkforgeworks.itch.io/tf3 with butler (channel `html5`, labelled
    with the version). RCs never go there. If the job fails, the release stands: re-run
    only that job, or run `republish-itch` from the Actions tab with the version.
+6. Cut the next release branch from the freshly merged `main` and push it. Then delete
+   the finished one, which the ruleset blocks: follow "Deleting a finished release
+   branch" in the org's `docs/branch-protection-ruleset.md`.
 
 | In the bucket | Holds | Kept |
 |---|---|---|

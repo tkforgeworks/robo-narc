@@ -19,10 +19,10 @@ authoritative reference for the existing mechanics and tuning values. See
 ## Repo Conventions
 
 - **Branching** (org standard, `tkforgeworks/.github/docs/branching-and-release.md`):
-  `main` is the released state. Work accumulates on the release branch, currently
-  `v0.1.0/main`; topic branches are named `v0.1.0/ROB-N-short-topic` and PR **into the
-  release branch**, never into `main`. The release branch reaches `main` through a
-  release PR
+  `main` is the released state. Work accumulates on the release branch `vX.Y.Z/main`,
+  named for the version it will ship (`git branch -r` shows the active one); topic
+  branches are named `vX.Y.Z/ROB-N-short-topic` and PR **into the release branch**,
+  never into `main`. The release branch reaches `main` through a release PR
 - **Rulesets**: `main` is PR-only with the check `ci / ci` required, no force-push or
   deletion, and no bypass, admins included. Release branches (`v*/main`) only block
   force-push and deletion, because version bumps are pushed to them directly
